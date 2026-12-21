@@ -1,0 +1,45 @@
+# Activity reads this file at launch. List each panel once, top to bottom.
+order = ["cpu", "gpu", "power", "memory", "disk", "network"]
+
+# Extra chart rows are assigned in this repeating sequence.
+# Repeat a panel name to give it more height.
+extra_rows = ["power", "disk", "network", "cpu", "gpu", "memory"]
+
+# Panels that display a temperature trace and reading.
+temperatures = ["cpu", "gpu", "disk", "network"]
+
+# Use "live" for one reading per column, or 2, 5, 15, 30 or 60 for minutes.
+default_minutes = "live"
+
+# Units for the memory line and right axis. Choose "GB" or "GiB".
+memory_unit = "GB"
+
+# Weekly usage bars appear left to right in this order. Use [] to hide them.
+# For Codex and Claude together, set enabled = ["codex", "claude"].
+# Claude needs the Claude Code status line command "activity-charts --claude-status".
+# Antigravity needs a signed-in agy CLI with "agy usage --json".
+# Keep credentials and usage snapshots outside this file.
+[subscriptions]
+enabled = []
+refresh_seconds = 15
+bar_width = 20
+
+# Optional third provider. Add "antigravity" to enabled above to use it.
+# Select one weekly quota group by its exact name in agy usage.
+[subscriptions.antigravity]
+group = "Gemini Models"
+refresh_seconds = 300
+
+# Fixed chart ceilings. Higher readings fill the bar. Live labels stay exact.
+# Disk and network use logarithmic heights to show small and large transfers.
+[scales]
+power_watts = 150
+disk_mb_s = 7000
+network_mb_s = 1250
+
+# Use "auto", "off", or a Linux device name. See activity-charts sensors.
+[hardware]
+gpu = "auto"      # e.g. card1
+disk = "auto"     # e.g. nvme0n1 or sda
+network = "auto"  # all physical interfaces, or e.g. enp4s0
+battery = "auto"  # e.g. BAT0

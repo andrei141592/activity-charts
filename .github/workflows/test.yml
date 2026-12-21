@@ -1,0 +1,27 @@
+name: Test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.11', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install jsonschema build
+      - run: python -B -m unittest -v
+      - run: python -m build --wheel
+      - run: python tools/check-schema.py
+  arch:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+      - run: pacman -Syu --noconfirm --needed python desktop-file-utils
+      - run: desktop-file-validate integrations/omarchy/activity-charts.desktop
+      - run: useradd -m builder && chown -R builder . && runuser -u builder -- tools/arch-package

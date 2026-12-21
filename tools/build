@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p dist
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/activity_charts"
+cp src/activity_charts/*.py "$tmp/activity_charts/"
+printf '%s\n' 'from activity_charts.cli import main' 'raise SystemExit(main())' > "$tmp/__main__.py"
+python3 -m zipapp "$tmp" --python '/usr/bin/python3' --output dist/activity-charts

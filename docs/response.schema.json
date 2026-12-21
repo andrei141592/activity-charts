@@ -1,0 +1,539 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Activity Charts CLI v1",
+  "$defs": {
+    "sensors": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "object"
+        },
+        "selected": {
+          "type": "object"
+        },
+        "vendor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gpu_backend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "package_reader": {
+          "type": "boolean"
+        },
+        "temperatures": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "available",
+        "selected",
+        "vendor",
+        "model",
+        "gpu_backend",
+        "package_reader",
+        "temperatures"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            1
+          ]
+        },
+        "command": {
+          "enum": [
+            "status"
+          ]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "cpu": {
+              "type": "object",
+              "properties": {
+                "usage_percent": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "temperature_c": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "power_watts": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "usage_percent",
+                "temperature_c",
+                "power_watts"
+              ],
+              "additionalProperties": false
+            },
+            "gpu": {
+              "type": "object",
+              "properties": {
+                "usage_percent": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "temperature_c": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "power_watts": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "usage_percent",
+                "temperature_c",
+                "power_watts"
+              ],
+              "additionalProperties": false
+            },
+            "memory": {
+              "type": "object",
+              "properties": {
+                "usage_percent": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "usage_percent"
+              ],
+              "additionalProperties": false
+            },
+            "disk": {
+              "type": "object",
+              "properties": {
+                "read_mb_s": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "write_mb_s": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "busy_percent": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "temperature_c": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "read_mb_s",
+                "write_mb_s",
+                "busy_percent",
+                "temperature_c"
+              ],
+              "additionalProperties": false
+            },
+            "network": {
+              "type": "object",
+              "properties": {
+                "download_mb_s": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "upload_mb_s": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "wifi_temperature_c": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "download_mb_s",
+                "upload_mb_s",
+                "wifi_temperature_c"
+              ],
+              "additionalProperties": false
+            },
+            "power": {
+              "type": "object",
+              "properties": {
+                "total_watts": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "source": {
+                  "enum": [
+                    "cpu_gpu_sum",
+                    "partial",
+                    "battery",
+                    "unavailable"
+                  ]
+                },
+                "other_watts": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "total_watts",
+                "source",
+                "other_watts"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "cpu",
+            "gpu",
+            "memory",
+            "disk",
+            "network",
+            "power"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema_version",
+        "command",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            1
+          ]
+        },
+        "command": {
+          "enum": [
+            "top"
+          ]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "metric": {
+              "enum": [
+                "cpu",
+                "gpu",
+                "disk",
+                "network",
+                "power",
+                "memory"
+              ]
+            },
+            "unit": {
+              "enum": [
+                "percent",
+                "MB/s",
+                "W",
+                "bytes"
+              ]
+            },
+            "available": {
+              "type": "boolean"
+            },
+            "estimated": {
+              "type": "boolean"
+            },
+            "processes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "pid": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "pid",
+                  "name",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "metric",
+            "unit",
+            "available",
+            "estimated",
+            "processes"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema_version",
+        "command",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            1
+          ]
+        },
+        "command": {
+          "enum": [
+            "doctor"
+          ]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "config": {
+              "type": "string"
+            },
+            "warnings": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "devices": {
+              "$ref": "#/$defs/sensors"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "warnings",
+            "devices",
+            "version"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema_version",
+        "command",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            1
+          ]
+        },
+        "command": {
+          "enum": [
+            "sensors"
+          ]
+        },
+        "data": {
+          "$ref": "#/$defs/sensors"
+        }
+      },
+      "required": [
+        "schema_version",
+        "command",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            1
+          ]
+        },
+        "command": {
+          "enum": [
+            "config"
+          ]
+        },
+        "data": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "valid": {
+                  "type": "boolean"
+                },
+                "defaults": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "path",
+                "valid",
+                "defaults"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "order": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "extra_rows": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "temperatures": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "default_minutes": {
+                  "enum": [
+                    "live",
+                    2,
+                    5,
+                    15,
+                    30,
+                    60
+                  ]
+                },
+                "memory_unit": {
+                  "enum": [
+                    "GB",
+                    "GiB"
+                  ]
+                },
+                "hardware": {
+                  "type": "object"
+                },
+                "scales": {
+                  "type": "object"
+                },
+                "subscriptions": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "order",
+                "extra_rows",
+                "temperatures",
+                "default_minutes",
+                "memory_unit",
+                "hardware",
+                "scales",
+                "subscriptions"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "schema_version",
+        "command",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            1
+          ]
+        },
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "enum": [
+            1,
+            2
+          ]
+        }
+      },
+      "required": [
+        "schema_version",
+        "error",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

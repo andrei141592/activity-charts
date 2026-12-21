@@ -1,0 +1,30 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+unit=/etc/systemd/system/activity-power.service
+helper=/usr/local/lib/activity-charts/activity-power.py
+if [[ -f $unit ]] && ! grep -Fxq "ExecStart=/usr/bin/python3 -IS $helper" "$unit"; then
+  echo "Existing service belongs to another installation. Leaving it unchanged." >&2
+  exit 1
+fi
+case "${1:-}" in
+  install)
+    id "$2" >/dev/null
+    getent group activity-power >/dev/null || groupadd --system activity-power
+    usermod -aG activity-power "$2"
+    install -Dm644 activity-power.py "$helper"
+    install -m644 activity-power.service "$unit"
+    systemctl daemon-reload
+    systemctl enable activity-power.service
+    systemctl restart activity-power.service
+    echo "Log in again for the new group membership."
+    ;;
+  remove)
+    if [[ -f $unit ]]; then
+      systemctl disable --now activity-power.service
+      rm -f "$unit" "$helper"
+      systemctl daemon-reload
+    fi
+    ;;
+  *) echo "Usage: sudo $0 install USER | remove" >&2; exit 2 ;;
+esac

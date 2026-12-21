@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Activity Charts
+Comment=Monitor CPU, GPU, power, memory, disk and network
+Exec=omarchy-launch-or-focus-tui --app-id=org.omarchy.activity-charts activity-charts
+Icon=activity-charts
+Terminal=false
+Categories=System;Monitor;
+StartupWMClass=org.omarchy.activity-charts
+Keywords=Performance;Resources;GPU;CPU;Power;

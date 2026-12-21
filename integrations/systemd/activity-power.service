@@ -1,0 +1,21 @@
+[Unit]
+Description=Read CPU package power once per second
+
+[Service]
+ExecStart=/usr/bin/python3 -IS /usr/local/lib/activity-charts/activity-power.py
+Group=activity-power
+RuntimeDirectory=activity-power
+RuntimeDirectoryMode=0750
+UMask=0027
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

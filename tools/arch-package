@@ -1,0 +1,14 @@
+#!/bin/bash
+# Keep makepkg's src/ and pkg/ work trees away from the Python sources.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p dist
+export PKGDEST="$PWD/dist"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cp -r src activity-charts activity.example.toml tests tools integrations docs skills README.md LICENSE install "$tmp/"
+cp packaging/PKGBUILD "$tmp/"
+cd "$tmp"
+export BUILDDIR="$tmp/work"
+mkdir -p "$BUILDDIR"
+makepkg -f

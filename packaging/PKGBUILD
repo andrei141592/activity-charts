@@ -1,0 +1,28 @@
+# Local checkout build. Use tools/arch-package to isolate the makepkg workspace.
+pkgname=activity-charts
+pkgver=1.0.0rc1
+pkgrel=1
+pkgdesc='Linux terminal activity charts and structured system metrics'
+arch=('any')
+license=('MIT')
+depends=('python>=3.11')
+optdepends=('iproute2: per-process TCP statistics'
+            'nvidia-utils: NVIDIA telemetry'
+            'omarchy: desktop launcher and theme')
+build() {
+  cd "$startdir"
+  tools/build
+}
+check() {
+  cd "$startdir"
+  python3 -B -m unittest -q
+}
+package() {
+  cd "$startdir"
+  install -Dm755 dist/activity-charts "$pkgdir/usr/bin/activity-charts"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 integrations/omarchy/activity-charts.desktop "$pkgdir/usr/share/applications/activity-charts.desktop"
+  install -Dm644 integrations/omarchy/activity-charts.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/activity-charts.svg"
+  install -Dm644 README.md activity.example.toml -t "$pkgdir/usr/share/doc/$pkgname/"
+  cp -r skills integrations docs "$pkgdir/usr/share/doc/$pkgname/"
+}

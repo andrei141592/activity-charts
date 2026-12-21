@@ -1,0 +1,4 @@
+interface:
+  display_name: "Activity Charts"
+  short_description: "Inspect Linux resources and diagnose Activity Charts"
+  default_prompt: "Use $activity-charts to check live system load and identify the busiest processes."

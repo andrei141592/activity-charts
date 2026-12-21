@@ -1,0 +1,46 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+bin="$HOME/.local/bin"
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+config="${XDG_CONFIG_HOME:-$HOME/.config}/activity-charts"
+desktop="$data/applications/activity-charts.desktop"
+icon="$data/icons/hicolor/scalable/apps/activity-charts.svg"
+skill="$HOME/.agents/skills/activity-charts"
+case "${1:-}" in
+  --remove)
+    rm -f "$bin/activity-charts" "$desktop" "$icon"
+    if [[ -f "$skill/.activity-charts-installed" ]]; then
+      rm -f "$skill/SKILL.md" "$skill/.activity-charts-installed" "$skill/agents/openai.yaml"
+      rmdir "$skill/agents" "$skill" 2>/dev/null || true
+    fi
+    echo "Removed Activity Charts. Your settings are preserved."
+    exit ;;
+  ""|--omarchy|--skill) ;;
+  *) echo "Usage: ./install [--omarchy] [--skill] | --remove" >&2; exit 2 ;;
+esac
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,11) else "Python 3.11 or newer is required")'
+tools/build
+install -Dm755 dist/activity-charts "$bin/activity-charts"
+mkdir -p "$config"
+if [[ ! -e "$config/activity.toml" && ! -L "$config/activity.toml" ]]; then
+  install -m644 activity.example.toml "$config/activity.toml"
+fi
+for option in "$@"; do
+  case $option in
+    --omarchy)
+      install -Dm644 integrations/omarchy/activity-charts.desktop "$desktop"
+      install -Dm644 integrations/omarchy/activity-charts.svg "$icon" ;;
+    --skill)
+      if [[ -e "$skill" && ! -f "$skill/.activity-charts-installed" ]]; then
+        echo "Preserving existing skill $skill" >&2
+      else
+        install -Dm644 skills/activity-charts/SKILL.md "$skill/SKILL.md"
+        install -Dm644 skills/activity-charts/agents/openai.yaml "$skill/agents/openai.yaml"
+        touch "$skill/.activity-charts-installed"
+      fi ;;
+    *) exit 2 ;;
+  esac
+done
+"$bin/activity-charts" --version
+echo "Installed in $bin. Ensure it is on PATH."

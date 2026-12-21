@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+activity.toml
+.env
+dist/
+build/
+*.egg-info/
+.venv/
+.ruff_cache/
+*.pkg.tar.*

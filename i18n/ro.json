@@ -1,0 +1,13 @@
+{
+  "tip": "Activity Charts · Clic dreapta pentru valori curente",
+  "loading": "Se măsoară…",
+  "failed": "Valori indisponibile. Verifică Python și rulează activity-charts doctor.",
+  "memory": "Memorie",
+  "power": "Putere",
+  "partial": "Putere (parțial)",
+  "sum": "CPU + GPU",
+  "disk": "Disc citire / scriere",
+  "network": "Rețea ↓ / ↑",
+  "refresh": "Actualizează",
+  "open": "Deschide graficele"
+}

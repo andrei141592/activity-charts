@@ -4,13 +4,41 @@ A Linux terminal monitor for Omarchy and other desktops. Compare CPU, GPU, power
 
 [Installation](#install) · [Hardware support](docs/compatibility.md) · [Agent API](docs/agent-api.md) · [Performance](docs/performance.md) · [MIT license](LICENSE)
 
-![Activity Charts on Tokyo Night](docs/screenshots/tokyo-night.png)
+![Activity Charts on Tokyo Night](preview.png)
 
 [Watch the short demo](docs/screenshots/demo.gif) · [Gruvbox](docs/screenshots/gruvbox.png) · [Catppuccin Latte](docs/screenshots/catppuccin-latte.png)
 
 The previews replay real sensor samples in an isolated Foot terminal. Process names and subscription usage are examples. The animation plays at three times normal speed.
 
+## Omarchy bar widget
+
+Install the plugin from the [Omarchy marketplace](https://plugins.omarchy.org/) or use the following command.
+
+```sh
+omarchy plugin add https://github.com/andrei141592/activity-charts.git --enable
+```
+
+**Left-click** the chart icon to open or focus the dashboard. **Right-click** to sample CPU, GPU, power, memory, disk and network once. Refresh takes a new sample. A dash means a reading is unavailable. The bar does no periodic sampling. The terminal dashboard samples while it is running.
+
+The widget runs the bundled application with Python 3.11+, GNU timeout and Omarchy's Quickshell bar and terminal launcher. No separate installation, credential or privileged service is required. The dashboard shares the settings of any existing Activity Charts installation. Optional integrations stay opt-in.
+
+Agents can run the included CLI directly without opening a terminal window.
+
+```sh
+~/.config/omarchy/plugins/io.github.andrei141592.activity-charts/activity-charts doctor --json
+```
+
+### Remove the widget
+
+```sh
+omarchy plugin remove io.github.andrei141592.activity-charts
+```
+
+This removes the widget checkout. A separate standalone installation and personal settings remain.
+
 ## Install
+
+Use this alternative for a standalone terminal command or desktop launcher.
 
 Use Linux, Python 3.11 or newer, and a UTF-8 terminal with true color, Braille and block glyphs. No third-party Python packages are needed at runtime. For the Omarchy launcher and optional agent skill, run
 

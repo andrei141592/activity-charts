@@ -1,14 +1,31 @@
 # Activity Charts
 
-A native Rust terminal monitor for Linux, including Omarchy. Compare CPU, GPU, power, memory, disk and network history on a shared timeline. Hover over any chart to compare the busiest processes now and over the visible interval.
+Activity Charts is a Rust terminal monitor for Linux and Omarchy. Follow CPU, GPU, power, memory, disk and network activity on one timeline. Hover over a chart to see which apps are busy now and which used the most over the selected interval.
 
-[Installation](#install) · [Hardware support](docs/compatibility.md) · [Agent API](docs/agent-api.md) · [Performance](docs/performance.md) · [MIT license](LICENSE)
+[Download RC2](https://github.com/andrei141592/activity-charts/releases/tag/v1.0.0-rc.2) · [Install](#install) · [Hardware support](docs/compatibility.md) · [Agent API](docs/agent-api.md) · [Performance](docs/performance.md)
 
-![Activity Charts on Tokyo Night](preview.png)
+![Activity Charts RC2 in Tokyo Night showing six charts, RAM bars, VRAM dots and two-minute energy rankings](preview.png)
 
-[Watch the short demo](docs/screenshots/demo.gif) · [Gruvbox](docs/screenshots/gruvbox.png) · [Catppuccin Latte](docs/screenshots/catppuccin-latte.png)
+**[Watch the 12-second demo](docs/screenshots/demo.gif)** · [Tokyo Night · energy](docs/screenshots/tokyo-night.png) · [Gruvbox · RAM](docs/screenshots/gruvbox.png) · [Catppuccin Latte · VRAM](docs/screenshots/catppuccin-latte.png)
 
-The previews show the earlier Python release and replay real sensor samples in an isolated Foot terminal. Process names and subscription usage are examples. The animation plays at three times normal speed.
+- **Memory** overlays RAM bars and VRAM dots. Hover on the left for RAM rankings or the right for VRAM rankings.
+- **Power** shows current watts in the header and accumulated watt-hours on the right. Move off the charts to see the top apps by estimated energy use.
+- **Zoom** with `-` for a longer interval or `+` for a shorter one, from two minutes to one hour. Press `r` to reset or `q` to quit.
+
+<details>
+<summary>See the live and interval rankings in two more themes</summary>
+
+**Gruvbox · RAM hover**
+
+![Gruvbox dashboard with live RAM in MiB and two-minute totals in MiB-minutes](docs/screenshots/gruvbox.png)
+
+**Catppuccin Latte · VRAM hover**
+
+![Catppuccin Latte dashboard with live and cumulative VRAM rankings](docs/screenshots/catppuccin-latte.png)
+
+</details>
+
+The previews use the RC2 renderer in Foot with recorded sensor history. VRAM readings, process rankings and optional subscription meters use example data. The demo plays at three times normal speed.
 
 ## Omarchy bar widget
 
@@ -38,7 +55,18 @@ This removes the widget checkout. A separate standalone installation and persona
 
 ## Install
 
-For a standalone Linux x86-64 executable, see the [Rust release candidate](https://github.com/andrei141592/activity-charts/releases/tag/v1.0.0-rc.2). For the desktop launcher or agent skill, build from source.
+### Standalone executable
+
+On Linux x86-64 with glibc 2.39 or newer, download `activity-charts` and `SHA256SUMS` from [the RC2 release](https://github.com/andrei141592/activity-charts/releases/tag/v1.0.0-rc.2) into an empty directory. Verify the checksum before running the dashboard.
+
+```sh
+sha256sum --check SHA256SUMS
+chmod +x activity-charts
+./activity-charts doctor
+./activity-charts
+```
+
+### Build from source
 
 Use Linux and a UTF-8 terminal with true color, Braille and block glyphs. Build from source with stable Rust, Cargo and a C linker (on Arch, install `rust` and `base-devel`). Run `tools/build` for the native binaries in `dist/`. The installed monitor needs neither a compiler nor a Python interpreter. For the Omarchy launcher and optional agent skill, run
 
@@ -79,7 +107,7 @@ Example request for a coding agent
 
 ## Subscription meters
 
-Edit `enabled` under `[subscriptions]` in the TOML file, then restart Activity. Order determines placement. Use `[]` to disable all meters or `["codex", "claude"]` for two. A dash means no valid reading is available. If space is tight, meters shrink to percentages, then initials, then disappear. They never take a chart row.
+Edit `enabled` under `[subscriptions]` in the TOML file, then restart Activity Charts. Order determines placement. Use `[]` to disable all meters or `["codex", "claude"]` for two. A dash means no valid reading is available. If space is tight, meters shrink to percentages, then initials, then disappear. They never take a chart row.
 
 - **Codex** reads recent local token-count events under `$CODEX_HOME/sessions` (default `~/.codex/sessions`). It uses the latest weekly percentage it finds until that window resets. The default refresh interval is 15 seconds. Usage on other devices may be missing until the next local update.
 - **Claude** reads a small local cache populated by the [Claude Code status line](https://code.claude.com/docs/en/statusline). Add the following property to your Claude Code settings, merging with existing settings. If you already have a status line, pipe a copy of its original JSON input through the command and discard its stdout to keep your current display. Run Claude Code on a subscription that supplies weekly rate limits.
@@ -137,7 +165,8 @@ The dashboard samples processes once a second in a background worker, including 
 
 Interval units are CPU core-seconds, equivalent full GPU SM seconds, memory residency in MiB·minutes, disk and TCP bytes transferred, and estimated energy in Wh. Missing samples add no usage. Every 30 samples, the monitor compresses the individual readings in RAM and keeps their totals for fast interval changes.
 
-- CPU shows a share of total CPU capacity. Hover over the left half of Memory for RAM (RSS, including shared pages) and the right half for VRAM. Both show current MiB and cumulative MiB·min over the selected interval. NVIDIA graphics and compute lists are merged by PID before grouping by process name. Driver allocations and processes without visible owners can make the sum lower than the chart. If only device-wide VRAM is available, the VRAM ranking shows Unavailable. Without a VRAM series the entire panel shows RAM rankings.
+- CPU shows a share of total CPU capacity.
+- Hover over the left half of Memory for RAM (RSS, including shared pages) and the right half for VRAM. Both show current MiB and cumulative MiB·min over the selected interval. NVIDIA graphics and compute lists are merged by PID before grouping by process name. Driver allocations and processes without visible owners can make the sum lower than the chart. If only device-wide VRAM is available, the VRAM ranking shows Unavailable. Without a VRAM series the entire panel shows RAM rankings.
 - GPU shows NVIDIA streaming multiprocessor utilization for the selected card via NVML, with a fallback to `nvidia-smi pmon` when available.
 - Power rankings estimate each app’s share of active CPU package and GPU watts. For each device the dashboard tracks the lowest draw seen at up to 20% load in the last two minutes. It reserves that reading times the unused capacity as estimated background power. Without a low-load reference (including a one-shot CLI sample), it weights current watts by utilization. CPU shares use CPU time. NVIDIA shares use the busiest of compute/graphics, video encoding and video decoding per process. Unobserved activity can remain unassigned. The chart and its Wh totals retain the full readings, so app estimates need not add up to the chart total. Integrated graphics inside CPU package power cannot be attributed separately.
 - Disk uses Linux per-process storage I/O counters across devices. It ranks combined reads and writes.

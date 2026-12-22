@@ -13,7 +13,7 @@ Copy [activity.example.toml](../activity.example.toml) to `~/.config/activity-ch
 | hardware.disk | "auto", "off" or whole-device name such as "sda" |
 | hardware.network | "auto", "off" or interface name such as "wlan0" |
 | hardware.battery | "auto", "off" or power supply name such as "BAT0" |
-| scales | Integer ceilings from 1 to 99999 for power_watts, disk_mb_s and network_mb_s |
+| scales | For power_watts, disk_mb_s and network_mb_s, use 0 for automatic scaling (default) or an integer from 1 to 99999 for a fixed ceiling |
 | subscriptions.enabled | Ordered list drawn from codex, claude and antigravity. Empty by default |
 | subscriptions.bar_width | Maximum meter width in characters, 4–40 |
 | subscriptions.refresh_seconds | Local polling period, 5–3600 seconds |

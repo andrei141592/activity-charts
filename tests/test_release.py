@@ -165,7 +165,12 @@ class Commands(unittest.TestCase):
 
     def test_install_upgrade_remove(self):
         cmd = [str(ROOT / "install")]
-        env = dict(self.env, XDG_DATA_HOME=str(self.home / "data"))
+        env = dict(
+            self.env,
+            TMPDIR=str(self.home),
+            XDG_DATA_HOME=str(self.home / "data"),
+            XDG_CONFIG_HOME=str(self.home / ".config"),
+        )
         for _ in range(2):
             subprocess.run(
                 cmd + ["--omarchy", "--skill"], cwd=ROOT, env=env, check=True, capture_output=True

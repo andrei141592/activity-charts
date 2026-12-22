@@ -50,7 +50,9 @@ activity-charts doctor
 activity-charts
 ```
 
-The installer builds one executable in `~/.local/bin`. Keep that directory on PATH. It preserves existing configuration. Use `./install` alone for just the terminal dashboard. The optional switches register a desktop launcher and a skill under `~/.agents/skills/activity-charts`. Use `./install --remove` to remove those user files while preserving settings. The privileged power reader is separate and opt-in.
+The installer builds one executable in `~/.local/bin`. Keep that directory on PATH. It preserves existing configuration. Use `./install` alone for just the terminal dashboard. The optional switches register a desktop launcher and a skill under `~/.agents/skills/activity-charts`. The privileged power reader is separate and opt-in.
+
+`./install --remove` preserves settings and removes only unchanged files recorded by this installer in `${XDG_CONFIG_HOME:-~/.config}/activity-charts/.install-v1.json`. Use the same HOME and XDG directories for upgrades and removal. The installer refuses to overwrite untracked or changed launchers, desktop entries and icons, and does not follow symlinks at those destinations or in their parent directories. For older installs without a receipt, inspect and move any conflicting files aside before reinstalling.
 
 On Arch, use `tools/arch-package` to build a local package in dist. Review the package, then use `sudo pacman -U dist/activity-charts-*.pkg.tar.zst` with a single matching file. Remove with `sudo pacman -R activity-charts`. Avoid mixing package and user installs. A Python wheel can also be built with `python -m build --wheel` from a development environment with build installed.
 

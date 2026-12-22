@@ -1,46 +1,182 @@
-#!/bin/bash
-set -euo pipefail
-cd "$(dirname "$0")"
-bin="$HOME/.local/bin"
-data="${XDG_DATA_HOME:-$HOME/.local/share}"
-config="${XDG_CONFIG_HOME:-$HOME/.config}/activity-charts"
-desktop="$data/applications/activity-charts.desktop"
-icon="$data/icons/hicolor/scalable/apps/activity-charts.svg"
-skill="$HOME/.agents/skills/activity-charts"
-case "${1:-}" in
-  --remove)
-    rm -f "$bin/activity-charts" "$desktop" "$icon"
-    if [[ -f "$skill/.activity-charts-installed" ]]; then
-      rm -f "$skill/SKILL.md" "$skill/.activity-charts-installed" "$skill/agents/openai.yaml"
-      rmdir "$skill/agents" "$skill" 2>/dev/null || true
-    fi
-    echo "Removed Activity Charts. Your settings are preserved."
-    exit ;;
-  ""|--omarchy|--skill) ;;
-  *) echo "Usage: ./install [--omarchy] [--skill] | --remove" >&2; exit 2 ;;
-esac
-python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,11) else "Python 3.11 or newer is required")'
-tools/build
-install -Dm755 dist/activity-charts "$bin/activity-charts"
-mkdir -p "$config"
-if [[ ! -e "$config/activity.toml" && ! -L "$config/activity.toml" ]]; then
-  install -m644 activity.example.toml "$config/activity.toml"
-fi
-for option in "$@"; do
-  case $option in
-    --omarchy)
-      install -Dm644 integrations/omarchy/activity-charts.desktop "$desktop"
-      install -Dm644 integrations/omarchy/activity-charts.svg "$icon" ;;
-    --skill)
-      if [[ -e "$skill" && ! -f "$skill/.activity-charts-installed" ]]; then
-        echo "Preserving existing skill $skill" >&2
-      else
-        install -Dm644 skills/activity-charts/SKILL.md "$skill/SKILL.md"
-        install -Dm644 skills/activity-charts/agents/openai.yaml "$skill/agents/openai.yaml"
-        touch "$skill/.activity-charts-installed"
-      fi ;;
-    *) exit 2 ;;
-  esac
-done
-"$bin/activity-charts" --version
-echo "Installed in $bin. Ensure it is on PATH."
+#!/usr/bin/env python3
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import stat
+import subprocess
+import sys
+from contextlib import suppress
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+if sys.version_info < (3, 11):
+    sys.exit("Python 3.11 or newer is required")
+
+os.chdir(Path(__file__).resolve().parent)
+home = Path(os.environ["HOME"])
+data = Path(os.getenv("XDG_DATA_HOME") or home / ".local/share")
+config = Path(os.getenv("XDG_CONFIG_HOME") or home / ".config") / "activity-charts"
+receipt = config / ".install-v1.json"
+launcher = home / ".local/bin/activity-charts"
+skill = home / ".agents/skills/activity-charts"
+omarchy = {
+    data / "applications/activity-charts.desktop": Path(
+        "integrations/omarchy/activity-charts.desktop"
+    ),
+    data / "icons/hicolor/scalable/apps/activity-charts.svg": Path(
+        "integrations/omarchy/activity-charts.svg"
+    ),
+}
+agent = {
+    skill / name: Path("skills/activity-charts") / name
+    for name in ("SKILL.md", "agents/openai.yaml")
+}
+
+
+def regular(path):
+    info = path.lstat()
+    return stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+
+
+def fingerprint(path):
+    info = path.lstat()
+    with open(path, "rb", opener=lambda p, flags: os.open(p, flags | os.O_NOFOLLOW)) as src:
+        digest = hashlib.file_digest(src, "sha256").hexdigest()
+    return [info.st_dev, info.st_ino, info.st_ctime_ns, digest]
+
+
+def check_parents(path):
+    for directory in path.parents:
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise ValueError(f"Unsafe directory {directory} for {path}")
+
+
+def check(path, records):
+    check_parents(path)
+    try:
+        valid = regular(path)
+    except FileNotFoundError:
+        return
+    expected = records.get(str(path))
+    if not valid or not expected or fingerprint(path) != expected:
+        raise ValueError(f"Unmanaged or changed file: {path}")
+    return expected
+
+
+def publish(path, content, mode, previous):
+    check_parents(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        staged = Path(tmp.name)
+        try:
+            tmp.write(content)
+            tmp.flush()
+            staged.chmod(mode)
+            if previous is None:
+                os.link(staged, path)  # Atomic create; never overwrite a late arrival.
+            else:
+                if not regular(path) or fingerprint(path) != previous:
+                    raise ValueError(f"Changed during install: {path}")
+                staged.replace(path)
+        finally:
+            staged.unlink(missing_ok=True)
+
+
+def load():
+    records = {}
+    previous = None
+    if os.path.lexists(receipt):
+        if not regular(receipt):
+            raise ValueError(f"Unsafe installer receipt: {receipt}")
+        previous = fingerprint(receipt)
+        state = json.loads(receipt.read_bytes())
+        if not isinstance(state, dict) or not isinstance(state.get("activity-charts-v1"), dict):
+            raise ValueError(f"Invalid installer receipt: {receipt}")
+        records = state["activity-charts-v1"]
+
+    return records, previous
+
+
+def remove(records, previous):
+    # Never use paths read from the receipt as deletion targets.
+    for path in reversed([launcher, *omarchy, *agent]):
+        if str(path) not in records:
+            continue
+        try:
+            if check(path, records):
+                path.unlink()
+                if path in agent:
+                    with suppress(OSError):
+                        path.parent.rmdir()
+        except ValueError as error:
+            print(f"Preserving {error}", file=sys.stderr)
+        del records[str(path)]
+    if records:
+        save(records, previous)
+    elif previous is not None and regular(receipt) and fingerprint(receipt) == previous:
+        receipt.unlink()
+
+
+def install(args, records, previous):
+    targets = {launcher: Path("dist/activity-charts")}
+    if args.omarchy:
+        targets.update(omarchy)
+    if args.skill:
+        if os.path.lexists(skill) and (
+            skill.is_symlink() or not any(str(p) in records for p in agent)
+        ):
+            print(f"Preserving existing skill {skill}", file=sys.stderr)
+        else:
+            targets.update(agent)
+    checked = {path: check(path, records) for path in targets}
+    subprocess.run(["tools/build"], check=True)
+    for path, source in targets.items():
+        publish(path, source.read_bytes(), 0o755 if path == launcher else 0o644, checked[path])
+        records[str(path)] = fingerprint(path)
+        # Keep completed files manageable even if a later copy fails.
+        save(records, previous)
+        previous = fingerprint(receipt)
+
+
+def save(records, previous):
+    content = json.dumps({"activity-charts-v1": records}).encode()
+    publish(receipt, content, 0o600, previous)
+
+
+def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--remove", action="store_true")
+    parser.add_argument("--omarchy", action="store_true")
+    parser.add_argument("--skill", action="store_true")
+    args = parser.parse_args()
+    if args.remove and (args.omarchy or args.skill):
+        parser.error("use --remove alone")
+    if args.remove and not os.path.lexists(receipt):
+        print("No installation receipt; preserving all files.")
+        return
+    check_parents(receipt)
+    config.mkdir(parents=True, exist_ok=True)
+    lock = os.open(config, os.O_DIRECTORY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        records, previous = load()
+        if args.remove:
+            remove(records, previous)
+            print("Removed verified Activity Charts files. Your settings are preserved.")
+            return
+        install(args, records, previous)
+        settings = config / "activity.toml"
+        if not os.path.lexists(settings):
+            publish(settings, Path("activity.example.toml").read_bytes(), 0o644, None)
+        subprocess.run([launcher, "--version"], check=True)
+        print(f"Installed in {launcher.parent}. Ensure it is on PATH.")
+    finally:
+        os.close(lock)
+
+
+try:
+    main()
+except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    sys.exit(f"install: {error}")

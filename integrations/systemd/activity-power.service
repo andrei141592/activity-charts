@@ -2,7 +2,7 @@
 Description=Read CPU package power once per second
 
 [Service]
-ExecStart=/usr/bin/python3 -IS /usr/local/lib/activity-charts/activity-power.py
+ExecStart=/usr/local/lib/activity-charts/activity-power
 Group=activity-power
 RuntimeDirectory=activity-power
 RuntimeDirectoryMode=0750

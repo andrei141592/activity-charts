@@ -1,7 +1,7 @@
 {
   "tip": "Activity Charts · Clic dreapta pentru valori curente",
   "loading": "Se măsoară…",
-  "failed": "Valori indisponibile. Verifică Python și rulează activity-charts doctor.",
+  "failed": "Valori indisponibile. Verifică compilarea Rust și rulează activity-charts doctor.",
   "memory": "Memorie",
   "power": "Putere",
   "partial": "Putere (parțial)",

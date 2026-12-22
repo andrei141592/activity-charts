@@ -17,8 +17,12 @@ class Installer(unittest.TestCase):
         self.repo.mkdir()
         for name in ("src", "tools", "integrations", "skills"):
             shutil.copytree(ROOT / name, self.repo / name)
-        for name in ("install", "activity.example.toml"):
+        for name in ("install", "activity.example.toml", "Cargo.toml", "Cargo.lock"):
             shutil.copy2(ROOT / name, self.repo / name)
+        (self.repo / "dist").mkdir()
+        for binary in ("activity-install", "activity-charts"):
+            shutil.copyfile(ROOT / "dist" / binary, self.repo / "dist" / binary)
+            (self.repo / "dist" / binary).chmod(0o755)
         self.env = dict(
             HOME=tmp.name,
             TMPDIR=tmp.name,
@@ -33,7 +37,11 @@ class Installer(unittest.TestCase):
 
     def install(self, *args, success=True):
         result = subprocess.run(
-            ["./install", *args], cwd=self.repo, env=self.env, capture_output=True, text=True
+            ["./install", *args],
+            cwd=self.repo,
+            env=self.env,
+            capture_output=True,
+            text=True,
         )
         self.assertEqual(result.returncode == 0, success, result)
         self.assertNotIn("Traceback", result.stderr)
@@ -58,7 +66,8 @@ class Installer(unittest.TestCase):
         self.assertFalse(self.launcher.exists())
         for path in self.paths[1:]:
             self.assertEqual(
-                path.read_bytes(), (self.repo / "integrations/omarchy" / path.name).read_bytes()
+                path.read_bytes(),
+                (self.repo / "integrations/omarchy" / path.name).read_bytes(),
             )
 
     def test_remove_without_install(self):

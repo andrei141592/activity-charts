@@ -1,10 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export PATH="$PATH:$HOME/.cargo/bin"
+if ! command -v cargo >/dev/null; then
+  echo 'Building Activity Charts requires stable Rust and Cargo. See README.md.' >&2
+  exit 1
+fi
+cargo build --locked --release --bins --target-dir target
 mkdir -p dist
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-mkdir "$tmp/activity_charts"
-cp src/activity_charts/*.py "$tmp/activity_charts/"
-printf '%s\n' 'from activity_charts.cli import main' 'raise SystemExit(main())' > "$tmp/__main__.py"
-python3 -m zipapp "$tmp" --python '/usr/bin/python3' --output dist/activity-charts
+for bin in activity-charts activity-install activity-power; do
+  tmp=$(mktemp dist/.build-XXXXXXXX)
+  install -m755 "target/release/$bin" "$tmp"
+  mv -fT "$tmp" "dist/$bin"
+done

@@ -1,28 +1,82 @@
 #!/bin/bash
+# This optional root installation is independent of the dashboard receipt.
 set -euo pipefail
 cd "$(dirname "$0")"
 unit=/etc/systemd/system/activity-power.service
-helper=/usr/local/lib/activity-charts/activity-power.py
-if [[ -f $unit ]] && ! grep -Fxq "ExecStart=/usr/bin/python3 -IS $helper" "$unit"; then
-  echo "Existing service belongs to another installation. Leaving it unchanged." >&2
-  exit 1
+helper=/usr/local/lib/activity-charts/activity-power
+record=/usr/local/lib/activity-charts/.power-v1
+service=activity-power.service
+[[ $EUID == 0 ]] || { echo 'Run with sudo after building as your own user.' >&2; exit 1; }
+conflict() { echo "Unverified activity-power installation ($1). Review it manually. No service changes made." >&2; exit 1; }
+for file in "$unit" "$helper" "$record"; do
+  [[ $(realpath -ms "$file") == "$(realpath -m "$file")" && ! -L $file ]] || conflict "$file"
+done
+identity() {
+  [[ -f $1 && ! -L $1 && $(stat -c '%u:%h' "$1") == '0:1' ]] || return 1
+  stat -c '%n %d:%i %z' "$1"
+  sha256sum "$1"
+}
+fingerprint() {
+  echo activity-charts-power-v1
+  identity "$unit" && identity "$helper"
+}
+verified() {
+  [[ -f $record && $(stat -c '%u:%h:%a' "$record") == '0:1:600' ]] || return 1
+  local current
+  current=$(fingerprint) || return 1
+  [[ $current == "$(cat "$record")" ]] || return 1
+  [[ $(systemctl show -p FragmentPath --value "$service") == "$unit" &&
+     -z $(systemctl show -p DropInPaths --value "$service") &&
+     $(systemctl show -p NeedDaemonReload --value "$service") == no &&
+     $(systemctl show -p ExecStart --value "$service") == *"path=$helper ;"* ]]
+}
+owned=false
+if [[ -e $record || -e $unit || -e $helper ]]; then
+  verified || conflict "$service"
+  owned=true
 fi
 case "${1:-}" in
   install)
-    id "$2" >/dev/null
+    id -- "$2" >/dev/null
+    [[ -x ../../dist/activity-power && -f activity-power.service ]] || { echo 'Run tools/build first.' >&2; exit 1; }
+    if ! $owned; then
+      state=$(systemctl show -p LoadState --value "$service") || conflict "$service"
+      [[ $state == not-found ]] || conflict "$service"
+      for dir in /{etc,run,usr/lib,usr/local/lib}/systemd/system; do
+        [[ ! -e $dir/$service.d && ! -L $dir/$service.d ]] || conflict "$dir/$service.d"
+      done
+    fi
     getent group activity-power >/dev/null || groupadd --system activity-power
-    usermod -aG activity-power "$2"
-    install -Dm644 activity-power.py "$helper"
-    install -m644 activity-power.service "$unit"
+    usermod -aG activity-power -- "$2"
+    mkdir -p -- "$(dirname "$helper")"
+    if $owned; then verified || conflict "$service"; fi
+    for target in "$helper" "$unit"; do
+      tmp=$(mktemp "$(dirname "$target")/.activity-XXXXXXXX")
+      if [[ $target == "$helper" ]]; then
+        install -m755 ../../dist/activity-power "$tmp"
+      else
+        install -m644 activity-power.service "$tmp"
+      fi
+      if $owned; then mv -T "$tmp" "$target"; else ln "$tmp" "$target"; unlink "$tmp"; fi
+    done
+    tmp=$(mktemp "$record.XXXXXXXX")
+    fingerprint > "$tmp"
+    if $owned; then mv -T "$tmp" "$record"; else ln "$tmp" "$record"; unlink "$tmp"; fi
     systemctl daemon-reload
-    systemctl enable activity-power.service
-    systemctl restart activity-power.service
+    verified || conflict "$service"
+    systemctl enable "$service"
+    verified || conflict "$service"
+    systemctl restart "$service"
     echo "Log in again for the new group membership."
     ;;
   remove)
-    if [[ -f $unit ]]; then
-      systemctl disable --now activity-power.service
-      rm -f "$unit" "$helper"
+    if $owned; then
+      verified || conflict "$service"
+      systemctl disable --now "$service"
+      verified || conflict "$service"
+      unlink "$unit"
+      unlink "$helper"
+      unlink "$record"
       systemctl daemon-reload
     fi
     ;;

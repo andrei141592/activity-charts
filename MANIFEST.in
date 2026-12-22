@@ -1,7 +1,0 @@
-include activity.example.toml activity-charts install AGENTS.md CONTRIBUTING.md CHANGELOG.md
-recursive-include integrations *
-recursive-include skills *
-recursive-include tools *
-recursive-include docs *
-recursive-include packaging *
-global-exclude *.pyc

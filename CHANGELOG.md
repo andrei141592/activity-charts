@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0-rc.2 (2026-12-22)
+
+- Port the dashboard, JSON CLI, installer and optional RAPL reader to Rust. Preserve existing TOML settings, v1 responses and user installation receipts.
+- Overlay temperature and memory traces on adaptive charts with transparent SIXEL dots on supported terminals.
+- Show energy and per-process totals for the visible interval. Keep controls visible and briefly show the selected interval while zooming.
+- Show RAM bars and VRAM dots on independent axes. Hover left for RAM and right for VRAM rankings where supported.
+- Group dashboard processes by name and reserve estimated background power before ranking apps.
+- Read TCP counters through Linux SOCK_DIAG and GPU process usage through NVML where available.
+
+
 ## 1.0.0rc1
 
 First public release candidate for Linux. Requires Python 3.11 or later.

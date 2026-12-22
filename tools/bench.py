@@ -16,9 +16,13 @@ p = argparse.ArgumentParser()
 p.add_argument("program")
 p.add_argument("--seconds", type=int, default=20)
 p.add_argument("--hover", action="store_true")
+p.add_argument("--sixel", action="store_true")
 args = p.parse_args()
 m, s = pty.openpty()
-fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 170, 0, 0))
+fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 170, 1870, 1000))
+# An exec-replaced shell can leave CPU time from earlier commands in
+# RUSAGE_CHILDREN. Measure the delta for this benchmark only.
+before = resource.getrusage(resource.RUSAGE_CHILDREN)
 proc = subprocess.Popen([args.program], stdin=s, stdout=s, stderr=s)
 start = time.monotonic()
 frames = size = peak = 0
@@ -28,6 +32,8 @@ while time.monotonic() - start < args.seconds:
         raise SystemExit("dashboard exited early")
     if select.select([m], [], [], 0.2)[0]:
         chunk = os.read(m, 65536)
+        if args.sixel and b"\033[c" in chunk:
+            os.write(m, b"\033[?62;4;22;28;52c")
         frames += chunk.count(b"\033[?2026l")
         size += len(chunk)
         if args.hover and frames == 1:
@@ -41,15 +47,17 @@ with open(f"/proc/{proc.pid}/smaps_rollup") as f:
     private = sum(v for k, v in stats.items() if k.startswith("Private_"))
     pss = stats["Pss"]
 os.write(m, b"q")
-assert proc.wait(4) == 0
+if proc.wait(4) != 0:
+    raise SystemExit("dashboard failed")
 r = resource.getrusage(resource.RUSAGE_CHILDREN)
+cpu = r.ru_utime + r.ru_stime - before.ru_utime - before.ru_stime
 duration = time.monotonic() - start
 print(
     json.dumps(
         dict(
             seconds=round(duration, 2),
             frames=frames,
-            cpu_pct=round(100 * (r.ru_utime + r.ru_stime) / duration, 2),
+            cpu_pct=round(100 * cpu / duration, 2),
             peak_mib=round(peak / 2**20, 2),
             private_mib=round(private / 1024, 2),
             pss_mib=round(pss / 1024, 2),

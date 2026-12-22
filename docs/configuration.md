@@ -5,9 +5,9 @@ Copy [activity.example.toml](../activity.example.toml) to `~/.config/activity-ch
 | Field | Accepted values |
 |---|---|
 | order | List the six panel names once each, top to bottom |
-| extra_rows | Repeat names to give a panel more height |
+| extra_rows | Priority for placing a gap after a panel when two positions are equally close. All plots stay the same height. |
 | temperatures | Any of cpu, gpu, disk or network |
-| default_minutes | "live", 2, 5, 15, 30 or 60 |
+| default_minutes | 2 (default), 5, 15, 30 or 60. Legacy "live" and 0 settings select 2 minutes. |
 | memory_unit | "GB" or "GiB" |
 | hardware.gpu | "auto", "off" or DRM card name such as "card1" |
 | hardware.disk | "auto", "off" or whole-device name such as "sda" |

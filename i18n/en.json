@@ -1,7 +1,7 @@
 {
   "tip": "Activity Charts · Right-click for a snapshot",
   "loading": "Sampling…",
-  "failed": "Snapshot unavailable. Check Python and run activity-charts doctor.",
+  "failed": "Snapshot unavailable. Check the Rust build and run activity-charts doctor.",
   "memory": "Memory",
   "power": "Power",
   "partial": "Power (partial)",

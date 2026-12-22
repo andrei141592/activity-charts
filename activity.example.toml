@@ -1,15 +1,15 @@
 # Activity reads this file at launch. List each panel once, top to bottom.
 order = ["cpu", "gpu", "power", "memory", "disk", "network"]
 
-# Extra chart rows are assigned in this repeating sequence.
-# Repeat a panel name to give it more height.
+# All plots have equal height. This list breaks ties when placing space
+# between independent panels. Earlier names get priority.
 extra_rows = ["power", "disk", "network", "cpu", "gpu", "memory"]
 
 # Panels that display a temperature trace and reading.
 temperatures = ["cpu", "gpu", "disk", "network"]
 
-# Use "live" for one reading per column, or 2, 5, 15, 30 or 60 for minutes.
-default_minutes = "live"
+# Chart interval in minutes. Choose 2, 5, 15, 30 or 60.
+default_minutes = 2
 
 # Units for the memory line and right axis. Choose "GB" or "GiB".
 memory_unit = "GB"
@@ -30,12 +30,12 @@ bar_width = 20
 group = "Gemini Models"
 refresh_seconds = 300
 
-# Fixed chart ceilings. Higher readings fill the bar. Live labels stay exact.
+# Use 0 for automatic scaling or a positive number for a fixed ceiling.
 # Disk and network use logarithmic heights to show small and large transfers.
 [scales]
-power_watts = 150
-disk_mb_s = 7000
-network_mb_s = 1250
+power_watts = 0
+disk_mb_s = 0
+network_mb_s = 0
 
 # Use "auto", "off", or a Linux device name. See activity-charts sensors.
 [hardware]

@@ -19,7 +19,7 @@ BarWidget {
     }
     function dashboard() {
         close();
-        Quickshell.execDetached(["omarchy-launch-or-focus-tui", "--app-id=org.omarchy.activity-charts", "/usr/bin/python3", "-B", program]);
+        Quickshell.execDetached(["omarchy-launch-or-focus-tui", "--app-id=org.omarchy.activity-charts", "/usr/bin/bash", program]);
     }
     function refresh() {
         if (!probe.running) {
@@ -59,7 +59,7 @@ BarWidget {
     }
     Process {
         id: probe
-        command: ["/usr/bin/timeout", "8", "/usr/bin/python3", "-B", root.program, "status", "--json", "--interval", "0.5"]
+        command: ["/usr/bin/timeout", "180", "/usr/bin/bash", root.program, "status", "--json", "--interval", "0.5"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {

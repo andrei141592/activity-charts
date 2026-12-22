@@ -2,107 +2,16 @@ import fcntl
 import json
 import os
 import pty
-import runpy
 import select
 import struct
 import subprocess
-import sys
 import tempfile
 import termios
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-from activity_charts import sensors, theme  # noqa: E402
-from activity_charts.cli import status  # noqa: E402
-from activity_charts.sensors import Hardware  # noqa: E402
-
-
-class HardwareTests(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.choices = dict(gpu="auto", disk="auto", network="auto", battery="auto")
-
-    def populate(self, values):
-        for name, value in values.items():
-            path = self.root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(str(value))
-
-    def discover(self):
-        return Hardware(self.choices, self.root, self.root / "power")
-
-    def test_missing_sensors(self):
-        hw = self.discover()
-        self.assertEqual(hw.gpu(), (None, None, None))
-        self.assertEqual(hw.power(None), [None] * 5)
-        self.assertEqual(hw.counters()[3:], (None,) * 5)
-
-    def test_amd_and_battery(self):
-        self.populate(
-            {
-                "class/drm/card0/device/vendor": "0x1002",
-                "class/drm/card0/device/gpu_busy_percent": 42,
-                "class/drm/card0/device/hwmon/hwmon9/temp1_input": 43000,
-                "class/drm/card0/device/hwmon/hwmon9/power1_average": 12300000,
-                "class/hwmon/hwmon0/name": "acpitz",
-                "class/hwmon/hwmon0/temp1_input": 80000,
-                "class/hwmon/hwmon1/name": "k10temp",
-                "class/hwmon/hwmon1/temp1_input": 65000,
-                "class/power_supply/BAT0/type": "Battery",
-                "class/power_supply/BAT0/status": "Discharging",
-                "class/power_supply/BAT0/power_now": 37000000,
-                "power": f"{time.monotonic()} 12 -",
-                "block/sda/device/model": "Example SSD",
-            }
-        )
-        hw = self.discover()
-        self.assertEqual(hw.gpu(), (42, 43, 12.3))
-        self.assertEqual(hw.power(10), [37, 12, 10, 15, 37])
-        self.assertEqual(sensors.temperature(hw.cpu_temp), 65)
-        self.assertEqual(hw.disk.name, "sda")
-        self.choices["gpu"] = "off"
-        self.assertIsNone(self.discover().card)
-
-    def test_intel_and_sleeping_gpu(self):
-        self.populate(
-            {
-                "class/drm/card0/device/vendor": "0x8086",
-                "class/drm/card1/device/vendor": "0x10de",
-                "class/drm/card1/device/power/runtime_status": "suspended",
-                "class/drm/card0/engine/rcs0/busy": 0,
-            }
-        )
-        hw = self.discover()
-        self.assertEqual(hw.vendor, "Intel")
-        with patch.object(time, "monotonic_ns", side_effect=[1000, 2000]):
-            self.assertIsNone(hw.gpu()[0])
-            self.populate({"class/drm/card0/engine/rcs0/busy": 300})
-            self.assertEqual(hw.gpu()[0], 30)
-
-    def test_theme_reload(self):
-        with patch.object(theme, "palette_path", self.root / "colors.toml"):
-            self.assertEqual(theme.theme(), {})
-            self.populate({"colors.toml": 'background="#ffffff"'})
-            self.assertEqual(theme.theme()["main_bg"], "ffffff")
-            self.populate({"colors.toml": 'background="#112233"\nmode="dark"'})
-            self.assertEqual(theme.theme()["main_bg"], "112233")
-
-    def test_rapl(self):
-        helper = runpy.run_path(str(ROOT / "integrations/systemd/activity-power.py"))
-        self.assertEqual(helper["watts"](99000000, 1000000, 100000000, 1), 2)
-        self.assertIsNone(helper["watts"](1, None, None, 1))
-        self.populate({"power": f"{time.monotonic() - 5} 40 -"})
-        self.assertIsNone(sensors.package_watts(self.root / "power"))
-
-    def test_power_sources(self):
-        self.assertEqual(status([None] * 17)["power"]["source"], "unavailable")
-        self.assertEqual(status([0] * 13 + [None, 0, None, None])["power"]["source"], "partial")
 
 
 class Commands(unittest.TestCase):
@@ -111,7 +20,7 @@ class Commands(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
         self.env = dict(HOME=tmp.name, PATH="/usr/bin:/bin", PYTHONDONTWRITEBYTECODE="1")
-        self.cmd = [sys.executable, str(ROOT / "activity-charts")]
+        self.cmd = [str(ROOT / "activity-charts")]
 
     def call(self, *args, code=0):
         proc = subprocess.run(
@@ -173,7 +82,11 @@ class Commands(unittest.TestCase):
         )
         for _ in range(2):
             subprocess.run(
-                cmd + ["--omarchy", "--skill"], cwd=ROOT, env=env, check=True, capture_output=True
+                cmd + ["--omarchy", "--skill"],
+                cwd=ROOT,
+                env=env,
+                check=True,
+                capture_output=True,
             )
             cfg = self.home / ".config/activity-charts/activity.toml"
             if not _:
@@ -181,7 +94,8 @@ class Commands(unittest.TestCase):
             self.assertEqual(cfg.read_text(), "default_minutes=5")
         self.cmd = [str(self.home / ".local/bin/activity-charts")]
         self.assertEqual(
-            json.loads(self.call("config", "show", "--json"))["data"]["default_minutes"], 5
+            json.loads(self.call("config", "show", "--json"))["data"]["default_minutes"],
+            5,
         )
         subprocess.run(cmd + ["--remove"], cwd=ROOT, env=env, check=True, capture_output=True)
         self.assertTrue(cfg.exists())
@@ -195,24 +109,39 @@ class Commands(unittest.TestCase):
         fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 170, 0, 0))
         proc = subprocess.Popen(self.cmd, env=self.env, stdin=s, stdout=s, stderr=s)
 
-        def expect(text):
+        def expect(text, *, no_rankings=False):
             data = b""
             end = time.monotonic() + 5
             while time.monotonic() < end:
                 if select.select([m], [], [], 0.2)[0]:
                     data += os.read(m, 65536)
+                if no_rankings:
+                    self.assertNotIn(b"LIVE  ", data)
+                    self.assertNotIn(b"TOTAL ", data)
                 if text in data:
                     return
             self.fail(str(data[-150:]))
 
         try:
-            expect(b"r reset")
+            expect(b"Top energy 2m")
             os.write(m, b"\033[<35;12;21M")
-            expect(b"LIVE  Memory RSS")
+            expect(b"LIVE  RAM RSS")
+            os.write(m, b"-")
+            expect("5m   − longer".encode(), no_rankings=True)
+            time.sleep(0.7)
+            os.write(m, b"-")
+            expect("15m   − longer".encode(), no_rankings=True)
+            start = time.monotonic()
+            os.write(m, b"+")
+            expect("5m   − longer".encode(), no_rankings=True)
+            expect(b"TOTAL 5m")
+            self.assertGreaterEqual(time.monotonic() - start, 2.95)
+            os.write(m, b"+")
+            expect("2m   − longer".encode(), no_rankings=True)
             os.write(m, b"\033[<35;12;40M-")
-            expect(b"5m   r reset")
+            expect("5m   − longer".encode())
             os.write(m, b"r+")
-            expect(b"live   r reset")
+            expect("2m   − longer".encode())
             os.write(m, b"q")
             expect(b"\033[?1003l")
             self.assertEqual(proc.wait(3), 0)
@@ -247,3 +176,21 @@ class Commands(unittest.TestCase):
         data = json.loads(self.call("doctor", "--json"))["data"]
         self.assertTrue(any("disk unavailable" in item for item in data["warnings"]))
         self.assertFalse(any("gpu unavailable" in item for item in data["warnings"]))
+
+    def test_claude_status_cache(self):
+        cache = self.home / ".cache/activity-charts/claude.json"
+        status = {"rate_limits": {"seven_day": {"used_percentage": 42, "resets_at": 200}}}
+        status["private"] = "ignored"
+        for payload in (status, {}):
+            subprocess.run(
+                self.cmd + ["--claude-status"],
+                env=self.env,
+                input=json.dumps(payload),
+                check=True,
+                text=True,
+                capture_output=True,
+            )
+            if payload:
+                self.assertEqual(json.loads(cache.read_text()), {"used": 42, "reset": 200})
+                self.assertEqual(cache.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(cache.exists())

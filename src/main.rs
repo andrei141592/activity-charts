@@ -151,7 +151,10 @@ fn run(a: Args) -> Result<Option<(&'static str, Value)>, Box<dyn std::error::Err
                 warnings.push("Driver does not report GPU utilization.".into())
             }
             if tcp::snapshot().is_err() {
-                warnings.push("TCP rankings require ss on this system.".into())
+                warnings.push(
+                    "TCP rankings unavailable: SOCK_DIAG failed or exceeded its sampling budget."
+                        .into(),
+                )
             }
             return Ok(Some((
                 "doctor",

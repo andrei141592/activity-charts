@@ -1,7 +1,7 @@
 # Local checkout build. Use tools/arch-package to isolate the makepkg workspace.
 pkgname=activity-charts
 pkgver=1.0.0rc2
-pkgrel=1
+pkgrel=2
 pkgdesc='Linux terminal activity charts and structured system metrics'
 arch=('x86_64' 'aarch64')
 license=('MIT')
@@ -9,8 +9,7 @@ options=('!debug')
 depends=('glibc' 'gcc-libs' 'coreutils')
 makedepends=('cargo')
 checkdepends=('python')
-optdepends=('iproute2: per-process TCP statistics'
-            'nvidia-utils: NVIDIA telemetry'
+optdepends=('nvidia-utils: NVIDIA telemetry'
             'omarchy: desktop launcher and theme')
 build() {
   cd "$startdir"

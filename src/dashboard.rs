@@ -840,7 +840,10 @@ impl View {
         let width = self.footer_width();
         let duration = end - self.start;
         let window = interval_label(self.seconds);
-        let recorded = if duration < self.seconds as f64 - 1. {
+        let partial = r.partial(hover.unwrap_or(5), self.start);
+        let recorded = if partial {
+            "  (partial)".into()
+        } else if duration < self.seconds as f64 - 1. {
             format!("  ({duration:.0}s recorded)")
         } else {
             String::new()
@@ -851,7 +854,12 @@ impl View {
                 5,
                 width,
                 format!("Top energy {window}{recorded}"),
-                "Energy".into(),
+                if partial {
+                    "Energy (partial)"
+                } else {
+                    "Energy"
+                }
+                .into(),
                 true,
             );
             let [_, keys] = self.keys();
@@ -890,7 +898,9 @@ impl View {
             i,
             width,
             title,
-            if width < 40 {
+            if partial {
+                "TOTAL (partial)".into()
+            } else if width < 40 {
                 format!("TOTAL{memory}")
             } else {
                 format!("TOTAL {window}{memory}")

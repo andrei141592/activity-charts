@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Bound process scans, socket dumps, descriptor lookups and ranking history. Pause the affected sampler for 10 seconds on overload and mark incomplete totals.
+- Require Linux SOCK_DIAG for TCP process rankings. The external ss fallback could bypass the sampling limits.
+
 ## 1.0.0-rc.2 (2026-12-22)
 
 - Port the dashboard, JSON CLI, installer and optional RAPL reader to Rust. Preserve existing TOML settings, v1 responses and user installation receipts.

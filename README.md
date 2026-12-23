@@ -27,6 +27,8 @@ Activity Charts is a Rust terminal monitor for Linux and Omarchy. Follow CPU, GP
 
 The previews use the RC2 renderer in Foot with recorded sensor history. VRAM readings, process rankings and optional subscription meters use example data. The demo plays at three times normal speed.
 
+The source checkout includes [sampling limits](#sampling-limits) added after the RC2 binary was published. Use the source build for these changes.
+
 ## Omarchy bar widget
 
 The command below installs from GitHub. Marketplace review is pending.
@@ -163,16 +165,30 @@ In a terminal that supports SGR mouse motion, point anywhere in a chart panel. T
 
 The dashboard samples processes once a second in a background worker, including when the pointer is outside the charts. History stays in RAM with about an hour of samples. Reset clears both histories. Processes are identified by PID, start time and name. Only processes visible to the current user can be included. Very short jobs and connections can fall between samples.
 
-Interval units are CPU core-seconds, equivalent full GPU SM seconds, memory residency in MiB·minutes, disk and TCP bytes transferred, and estimated energy in Wh. Missing samples add no usage. Every 30 samples, the monitor compresses the individual readings in RAM and keeps their totals for fast interval changes.
+Interval units are CPU core-seconds, equivalent full GPU SM seconds, memory residency in MiB·minutes, disk and TCP bytes transferred, and estimated energy in Wh. Missing samples add no usage. After 30 samples or 8,192 process metric entries, whichever comes first, the monitor compresses the individual readings in RAM and keeps their totals for fast interval changes.
 
 - CPU shows a share of total CPU capacity.
 - Hover over the left half of Memory for RAM (RSS, including shared pages) and the right half for VRAM. Both show current MiB and cumulative MiB·min over the selected interval. NVIDIA graphics and compute lists are merged by PID before grouping by process name. Driver allocations and processes without visible owners can make the sum lower than the chart. If only device-wide VRAM is available, the VRAM ranking shows Unavailable. Without a VRAM series the entire panel shows RAM rankings.
 - GPU shows NVIDIA streaming multiprocessor utilization for the selected card via NVML, with a fallback to `nvidia-smi pmon` when available.
 - Power rankings estimate each app’s share of active CPU package and GPU watts. For each device the dashboard tracks the lowest draw seen at up to 20% load in the last two minutes. It reserves that reading times the unused capacity as estimated background power. Without a low-load reference (including a one-shot CLI sample), it weights current watts by utilization. CPU shares use CPU time. NVIDIA shares use the busiest of compute/graphics, video encoding and video decoding per process. Unobserved activity can remain unassigned. The chart and its Wh totals retain the full readings, so app estimates need not add up to the chart total. Integrated graphics inside CPU package power cannot be attributed separately.
 - Disk uses Linux per-process storage I/O counters across devices. It ranks combined reads and writes.
-- Network uses changes in non-loopback established TCP socket counters via Linux `SOCK_DIAG`, with `ss` (iproute2) as a fallback. It ranks combined downloads and uploads. UDP and sockets without a visible owner are excluded.
+- Network uses changes in non-loopback established TCP socket counters via Linux `SOCK_DIAG`. It ranks combined downloads and uploads. UDP and sockets without a visible owner are excluded.
 
 The rankings can therefore differ from system-wide totals. The monitor requires no additional privileges.
+
+## Sampling limits
+
+System charts keep updating when process data is unavailable. A failed process scan skips the rankings for that sample. A failed socket scan affects only TCP rankings. The affected sampler waits 10 seconds before trying again, then collects a fresh baseline. Skipped time adds no usage. Interval rankings with gaps or shortened history show `partial`.
+
+| Work per sample | Limit |
+|---|---|
+| Process scan | 25 ms, 2,048 directory entries, 1,024 numeric PIDs including kernel threads |
+| TCP dump and owner lookup together | 25 ms across IPv4 and IPv6, 128 datagrams, 2,048 socket records including filtered records |
+| TCP owner lookup within that budget | 512 process directories and 8,192 descriptor checks including cached links |
+
+The monitor checks monotonic deadlines between operations. A single kernel call or scheduling delay can run past a deadline. An incomplete scan is discarded. TCP process rankings require SOCK_DIAG. The monitor no longer runs an external `ss -p` scan, which could exceed these limits.
+
+Process history retains up to one hour. Completed blocks share a 12 MiB compressed payload budget and 131,072 slots for process keys and per-metric summaries. Older blocks expire first under heavy process churn. These limits apply to ranking history, not total application memory.
 
 ## License
 

@@ -1,5 +1,14 @@
 # Performance measurements
 
+## Sampling limits after RC2 · 2026-12-23
+
+The regression tests in `src/process.rs` and `src/tcp.rs` exercise an oversized process directory (4,096 numeric entries), 8,292 descriptor links, 513 process directories, a shared IPv4/IPv6 message budget, deadline expiry, cooldown and counter recovery. A churn test supplies 1,024 new process identities per second for 180 simulated seconds. It checks that older blocks expire while recent interval totals remain accurate. Run `cargo test --locked` to repeat these checks.
+
+Two additional local runs used a private Linux network namespace with 650 IPv4 and 650 IPv6 loopback pairs. The 2,600 established endpoints exceeded the record budget even though loopback traffic is filtered. The TCP ranking became unavailable while the memory query succeeded. After closing those sockets and generating traffic on a private non-loopback address, TCP hover resumed without restarting. Both 14-second runs produced 15 dashboard updates and marked the incomplete interval.
+
+On the same i7-13620H laptop and RTX 5060, one 12-second SIXEL run per case (170 × 40, two-minute interval, AC) measured 0.90% CPU before and 0.89% after without hover. RAM hover measured 0.85% before and 0.95% after. Peak RSS ranged from 31.94 to 32.19 MiB. These short desktop measurements include startup and are sensitive to background load. The change limits worst-case work on busy hosts.
+
+
 ## Rust RC2 compared with published Python RC1 · 2026-12-22
 
 The source of GitHub main at `7364cf3` matched the RC1 tag. On an Intel Core i7-13620H laptop with RTX 5060 graphics, NVMe, Ethernet and Wi-Fi, both builds used a two-minute window, the Codex meter and a 170 × 41 private terminal. Python used fixed limits and Rust used dynamic scales with SIXEL. CPU includes completed helpers. 100% is one logical CPU. Terminal rendering, compositor and power service costs are excluded.

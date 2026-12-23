@@ -25,6 +25,8 @@ A successful query prints a single JSON object to stdout with `schema_version`, 
 
 Usage percentages range from 0 to 100. Transfer rates use decimal MB/s. Memory rankings use bytes of resident memory. CPU percentages use total machine capacity. GPU rankings use NVIDIA SM utilization where available. TCP and storage rankings sum both directions across visible processes. The power source is `battery`, `cpu_gpu_sum`, `partial` or `unavailable`. Only battery discharge represents system draw. Per-process watts are estimates.
 
+If a [sampling limit](../README.md#sampling-limits) is exceeded, the affected `top` query returns `available: false` and an empty process list. System-wide measurements remain independent.
+
 The CLI queries the host independently of the dashboard. It does not retrieve session history, launch a GUI or poll subscription providers. JSON can contain process names and local paths. Review output before sharing it.
 
 ## Example

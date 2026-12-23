@@ -3,6 +3,7 @@ use crate::tcp::Traffic;
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::sync::Arc;
+use std::time::Instant;
 #[derive(Clone, Hash, Eq, PartialEq, Debug)]
 pub struct Key {
     pub pid: u32,
@@ -14,6 +15,19 @@ pub struct Counter {
     ticks: u64,
     rss: u64,
     disk: Option<(u64, u64)>,
+}
+#[cfg(test)]
+pub fn test_counter(pid: u32) -> Counter {
+    Counter {
+        key: Key {
+            pid,
+            name: "test".into(),
+            start: 1,
+        },
+        ticks: 0,
+        rss: 1,
+        disk: None,
+    }
 }
 pub type Snapshot = HashMap<u32, Counter>;
 pub type Ranking = HashMap<Key, f64>;
@@ -32,7 +46,7 @@ pub fn sorted(m: &Ranking) -> Vec<(&Key, f64)> {
 fn number(s: &[u8]) -> Option<u64> {
     std::str::from_utf8(s).ok()?.parse().ok()
 }
-fn read<'a>(p: &str, b: &'a mut [u8]) -> Option<&'a [u8]> {
+fn read<'a>(p: &Path, b: &'a mut [u8]) -> Option<&'a [u8]> {
     let n = fs::File::open(p).ok()?.read(b).ok()?;
     Some(&b[..n])
 }
@@ -94,35 +108,60 @@ fn browser_helper(path: &Path) -> Option<&'static str> {
         _ => None,
     }
 }
-fn scan(prev: &Snapshot, metric: Option<usize>) -> Snapshot {
+// Count attempted work, including inaccessible entries and kernel threads.
+// Preflight before opening any PID files: an oversized host should cost
+// one bounded directory listing per cooldown, never a biased top-N list.
+const MAX_PIDS: usize = 1024;
+const MAX_ENTRIES: usize = 2048;
+const SCAN_TIME: Duration = Duration::from_millis(25);
+const RETRY_DELAY: Duration = Duration::from_secs(10);
+
+fn scan(
+    root: &Path,
+    prev: &Snapshot,
+    metric: Option<usize>,
+    deadline: Instant,
+) -> Option<Snapshot> {
+    let mut pids = Vec::with_capacity(prev.len().max(128));
+    for (index, file) in fs::read_dir(root).ok()?.enumerate() {
+        if index >= MAX_ENTRIES || Instant::now() >= deadline {
+            return None;
+        }
+        let name = file.ok()?.file_name();
+        if let Some(pid) = name.to_str().and_then(|s| s.parse::<u32>().ok()) {
+            if pids.len() == MAX_PIDS {
+                return None;
+            }
+            pids.push(pid);
+        }
+    }
     let mut out = Snapshot::with_capacity(prev.len().max(128));
     let mut b = [0; 4096];
-    for file in fs::read_dir("/proc").into_iter().flatten().flatten() {
-        let Some(pid) = file
-            .file_name()
-            .to_str()
-            .and_then(|s| s.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        if let Some(mut c) =
-            read(&format!("/proc/{pid}/stat"), &mut b).and_then(|s| parse(pid, s, prev))
-        {
-            if metric.is_none()
-                && c.key.name.as_ref() == "chrome_crashpad"
-                && let Ok(path) = fs::read_link(format!("/proc/{pid}/exe"))
-                && let Some(app) = browser_helper(&path)
-            {
-                c.key.name = app.into();
+    for pid in pids {
+        if Instant::now() >= deadline {
+            return None;
+        }
+        let mut path = root.join(pid.to_string());
+        path.push("stat");
+        if let Some(mut c) = read(&path, &mut b).and_then(|s| parse(pid, s, prev)) {
+            if metric.is_none() && c.key.name.as_ref() == "chrome_crashpad" {
+                path.set_file_name("exe");
+                if let Ok(path) = fs::read_link(&path)
+                    && let Some(app) = browser_helper(&path)
+                {
+                    c.key.name = app.into();
+                }
             }
             if matches!(metric, None | Some(3)) {
-                c.disk = read(&format!("/proc/{pid}/io"), &mut b).and_then(disk)
+                path.set_file_name("io");
+                c.disk = read(&path, &mut b).and_then(disk);
             }
             out.insert(pid, c);
         }
     }
-    out
+    (Instant::now() < deadline).then_some(out)
 }
+
 // Keep a short, per-device lower envelope. A busy startup must not
 // become the idle reference. Until a light sample arrives, reserve
 // the unused fraction of the current reading instead.
@@ -174,6 +213,7 @@ fn gpu_owner<'a>(pid: u32, prev: &'a Snapshot, current: &'a Snapshot) -> Option<
     }
 }
 pub struct Sampler {
+    retry_at: Option<Instant>,
     cpu_floor: PowerFloor,
     gpu_floor: PowerFloor,
     prev: Snapshot,
@@ -184,24 +224,37 @@ pub struct Sampler {
 }
 impl Sampler {
     pub fn start(metric: Option<usize>) -> Self {
-        let prev = if metric == Some(2) {
-            Snapshot::new()
-        } else {
-            scan(&Snapshot::new(), metric)
-        };
-        let mut tcp = Traffic::default();
-        if matches!(metric, None | Some(4)) {
-            tcp.measure(&prev, hardware::monotonic());
-        }
-        Self {
+        let mut sampler = Self {
+            retry_at: None,
             cpu_floor: PowerFloor::default(),
             gpu_floor: PowerFloor::default(),
-            prev,
-            tcp,
+            prev: Snapshot::new(),
+            tcp: Traffic::default(),
             metric,
             hz: unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64,
             page: unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as f64,
+        };
+        if metric != Some(2)
+            && let Some(prev) = sampler.scan_at(Path::new("/proc"), Instant::now())
+        {
+            if matches!(metric, None | Some(4)) {
+                sampler.tcp.measure(&prev, hardware::monotonic());
+            }
+            sampler.prev = prev;
         }
+        sampler
+    }
+    fn scan_at(&mut self, root: &Path, now: Instant) -> Option<Snapshot> {
+        if self.retry_at.is_some_and(|t| t > now) {
+            return None;
+        }
+        let current = scan(root, &self.prev, self.metric, now + SCAN_TIME);
+        if current.is_none() {
+            self.retry_at = Some(now + RETRY_DELAY);
+            self.prev = Snapshot::new();
+            self.tcp = Traffic::default();
+        }
+        current
     }
     pub fn sample(
         &mut self,
@@ -210,7 +263,18 @@ impl Sampler {
         seconds: f64,
         v: &Values,
     ) -> (Metrics, f64) {
-        let current = scan(&self.prev, self.metric);
+        let Some(current) = self.scan_at(Path::new("/proc"), Instant::now()) else {
+            return (Metrics::default(), 0.);
+        };
+        // Re-seed counter deltas after a skipped interval. Never bill a
+        // ten-second gap as one second of CPU, disk or network activity.
+        if self.retry_at.take().is_some() {
+            if matches!(self.metric, None | Some(4)) {
+                self.tcp.measure(&current, hardware::monotonic());
+            }
+            self.prev = current;
+            return (Metrics::default(), 0.);
+        }
         let mut cpu = Ranking::new();
         let mut mem = Ranking::with_capacity(current.len());
         let mut disk = Ranking::new();
@@ -291,6 +355,11 @@ impl Sampler {
 }
 // A block stores exact intervals and compressed records indexed by process.
 // Only a partially visible block needs decoding during zoom or hover.
+// Independently limit compressed payload and the uncompressed indices.
+// A PID churn workload can defeat compression even with few live tasks.
+const MAX_OPEN_ROWS: usize = 8192;
+const MAX_PAYLOAD: usize = 12 * 1024 * 1024;
+const MAX_INDEX: usize = 131_072;
 struct Block {
     start: f64,
     end: f64,
@@ -306,7 +375,9 @@ struct Interval {
 #[derive(Default)]
 pub struct Rankings {
     blocks: VecDeque<Block>,
+    last_gap: [Option<f64>; METRIC_COUNT],
     open: Vec<Interval>,
+    open_rows: usize,
     pub live: Metrics,
 }
 fn add(out: &mut Option<Ranking>, src: &Option<Ranking>, factor: f64) {
@@ -319,6 +390,11 @@ fn add(out: &mut Option<Ranking>, src: &Option<Ranking>, factor: f64) {
 }
 impl Rankings {
     pub fn push(&mut self, start: f64, end: f64, mut m: Metrics, cpu_factor: f64) {
+        if m.iter().all(Option::is_none) {
+            self.last_gap.fill(Some(end));
+        } else if m[4].is_none() {
+            self.last_gap[4] = Some(end);
+        }
         self.live = m.clone();
         for (i, values) in m.iter_mut().enumerate() {
             if let Some(r) = values {
@@ -327,12 +403,13 @@ impl Rankings {
                 }
             }
         }
+        self.open_rows += m.iter().flatten().map(Ranking::len).sum::<usize>();
         self.open.push(Interval {
             start,
             end,
             metrics: m,
         });
-        if self.open.len() == 30 {
+        if self.open.len() == 30 || self.open_rows >= MAX_OPEN_ROWS {
             let mut keys = vec![];
             let mut index = HashMap::new();
             let mut sums = Metrics::default();
@@ -371,10 +448,36 @@ impl Rankings {
                 sums,
             });
             self.open.clear();
+            self.open_rows = 0;
+            let (mut bytes, mut entries) = (0, 0);
+            let mut keep = 0;
+            for b in self.blocks.iter().rev() {
+                bytes += b.data.iter().map(Vec::capacity).sum::<usize>();
+                entries += b.keys.capacity()
+                    + b.sums
+                        .iter()
+                        .flatten()
+                        .map(Ranking::capacity)
+                        .sum::<usize>();
+                if bytes > MAX_PAYLOAD || entries > MAX_INDEX {
+                    break;
+                }
+                keep += 1;
+            }
+            self.blocks.drain(..self.blocks.len() - keep);
         }
         while self.blocks.front().is_some_and(|b| b.end <= end - 3600.) {
             self.blocks.pop_front();
         }
+    }
+    pub fn partial(&self, metric: usize, since: f64) -> bool {
+        self.last_gap[metric].is_some_and(|t| t > since)
+            || self
+                .blocks
+                .front()
+                .map(|b| b.start)
+                .or_else(|| self.open.first().map(|s| s.start))
+                .is_some_and(|t| t > since)
     }
     pub fn totals(&self, i: usize, since: f64) -> Option<Ranking> {
         let mut out = None;
@@ -622,6 +725,57 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn oversized_process_table_backs_off_and_recovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut sampler = Sampler::start(Some(2));
+        sampler.prev.insert(2, test_counter(2));
+        fs::create_dir(root.join("1")).unwrap();
+        let fields = (0..30).map(|k| k.to_string()).collect::<Vec<_>>().join(" ");
+        fs::write(root.join("1/stat"), format!("1 (example) {fields}")).unwrap();
+        assert!(scan(root, &Snapshot::new(), Some(2), Instant::now()).is_none());
+        for i in 2..=4096 {
+            fs::write(root.join(i.to_string()), "").unwrap();
+        }
+        let now = Instant::now();
+        assert!(sampler.scan_at(root, now).is_none());
+        assert!(sampler.prev.is_empty());
+        for i in 2..=4096 {
+            fs::remove_file(root.join(i.to_string())).unwrap();
+        }
+        assert!(
+            sampler
+                .scan_at(root, now + Duration::from_secs(9))
+                .is_none()
+        );
+        let next = sampler.scan_at(root, now + RETRY_DELAY).unwrap();
+        assert_eq!(next.len(), 1);
+        assert!(next.contains_key(&1));
+    }
+
+    #[test]
+    fn history_limits_pid_churn_and_marks_truncated_totals() {
+        let mut r = Rankings::default();
+        for t in 0..180 {
+            let mut m = Metrics::default();
+            m[2] = Some(
+                (0..MAX_PIDS as u32)
+                    .map(|i| (key(i, t), i as f64))
+                    .collect(),
+            );
+            r.push(t as f64, t as f64 + 1., m, 1.);
+            assert!(r.open_rows < MAX_OPEN_ROWS);
+        }
+        let start = r.blocks.front().unwrap().start;
+        assert!(start > 0. && r.partial(2, 0.) && !r.partial(2, start));
+        assert!(r.totals(2, 0.).unwrap().len() < MAX_INDEX);
+        assert_eq!(r.totals(2, 179.).unwrap().len(), MAX_PIDS);
+        r.push(180., 181., Metrics::default(), 0.);
+        assert!(r.partial(2, 179.));
+        assert!(!r.partial(2, 181.));
+        assert!(r.live.iter().all(Option::is_none));
     }
     #[test]
     fn hour_of_history() {

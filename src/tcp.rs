@@ -3,6 +3,45 @@ use super::*;
 use crate::process::{Key, Snapshot};
 use std::collections::{HashMap, HashSet};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::time::Instant;
+
+const TCP_TIME: Duration = Duration::from_millis(25);
+const MAX_MESSAGES: usize = 2048;
+const MAX_DATAGRAMS: usize = 128;
+const MAX_DIRECTORIES: usize = 512;
+const MAX_LINKS: usize = 8192;
+const RETRY_SECONDS: f64 = 10.;
+
+// One budget spans both address families, cache checks and owner discovery.
+// Charge attempts, including filtered records, duplicate cookies and errors.
+struct Budget {
+    deadline: Instant,
+    datagrams: usize,
+    messages: usize,
+    directories: usize,
+    links: usize,
+}
+impl Budget {
+    fn new() -> Self {
+        Self {
+            deadline: Instant::now() + TCP_TIME,
+            datagrams: MAX_DATAGRAMS,
+            messages: MAX_MESSAGES,
+            directories: MAX_DIRECTORIES,
+            links: MAX_LINKS,
+        }
+    }
+    fn remaining(&self) -> io::Result<Duration> {
+        self.deadline
+            .checked_duration_since(Instant::now())
+            .filter(|t| !t.is_zero())
+            .ok_or_else(|| io::ErrorKind::TimedOut.into())
+    }
+}
+fn charge(left: &mut usize) -> io::Result<()> {
+    *left = left.checked_sub(1).ok_or(io::ErrorKind::QuotaExceeded)?;
+    Ok(())
+}
 type Sockets = HashMap<u64, (u32, u64, u64)>;
 fn word(a: &[u8], i: usize) -> u32 {
     u32::from_ne_bytes(a[i..i + 4].try_into().unwrap())
@@ -46,11 +85,53 @@ fn record(a: &[u8], out: &mut Sockets) -> io::Result<()> {
     }
     Ok(())
 }
+// Return true only on an explicit successful NLMSG_DONE.
+fn parse_packet(
+    mut packet: &[u8],
+    family: i32,
+    out: &mut Sockets,
+    budget: &mut Budget,
+) -> io::Result<bool> {
+    while !packet.is_empty() {
+        budget.remaining()?;
+        if packet.len() < 16 {
+            return Err(invalid());
+        }
+        let len = word(packet, 0) as usize;
+        let kind = u16::from_ne_bytes([packet[4], packet[5]]);
+        if len < 16
+            || len > packet.len()
+            || word(packet, 8) != family as u32
+            || u16::from_ne_bytes([packet[6], packet[7]]) & 16 != 0
+        {
+            return Err(invalid());
+        }
+        match kind {
+            2 => return Err(invalid()),
+            3 if len >= 20 && word(packet, 16) != 0 => return Err(invalid()),
+            3 => return Ok(true),
+            20 => {
+                charge(&mut budget.messages)?;
+                record(&packet[16..len], out)?;
+            }
+            _ => return Err(invalid()),
+        }
+        packet = packet.get(len.next_multiple_of(4)..).unwrap_or_default();
+    }
+    Ok(false)
+}
 pub fn snapshot() -> io::Result<Sockets> {
+    dump(&mut Budget::new())
+}
+fn dump(budget: &mut Budget) -> io::Result<Sockets> {
     let mut out = HashMap::new();
     // SAFETY: owned Linux socket, fixed-size request, receive buffer and sockaddr.
     unsafe {
-        let fd = libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, 4);
+        let fd = libc::socket(
+            libc::AF_NETLINK,
+            libc::SOCK_RAW | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
+            4,
+        );
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -58,6 +139,7 @@ pub fn snapshot() -> io::Result<Sockets> {
         let fd = socket.as_raw_fd();
         let mut buf = vec![0u8; 65536];
         for family in [libc::AF_INET, libc::AF_INET6] {
+            budget.remaining()?;
             let mut req = [0u8; 72];
             req[..4].copy_from_slice(&72u32.to_ne_bytes());
             req[4..6].copy_from_slice(&20u16.to_ne_bytes());
@@ -68,15 +150,18 @@ pub fn snapshot() -> io::Result<Sockets> {
             if libc::send(fd, req.as_ptr().cast(), req.len(), 0) != 72 {
                 return Err(io::Error::last_os_error());
             }
-            'packets: loop {
+            loop {
+                charge(&mut budget.datagrams)?;
                 let mut poll = libc::pollfd {
                     fd,
                     events: libc::POLLIN,
                     revents: 0,
                 };
-                if libc::poll(&mut poll, 1, 250) != 1 {
+                let ms = budget.remaining()?.as_millis() as i32;
+                if libc::poll(&mut poll, 1, ms) != 1 {
                     return Err(io::ErrorKind::TimedOut.into());
                 }
+                budget.remaining()?;
                 let mut addr: libc::sockaddr_nl = std::mem::zeroed();
                 let mut size = std::mem::size_of_val(&addr) as u32;
                 let n = libc::recvfrom(
@@ -90,29 +175,13 @@ pub fn snapshot() -> io::Result<Sockets> {
                 if n < 16 || n as usize > buf.len() || addr.nl_pid != 0 {
                     return Err(invalid());
                 }
-                let mut packet = &buf[..n as usize];
-                while packet.len() >= 16 {
-                    let len = word(packet, 0) as usize;
-                    let kind = u16::from_ne_bytes([packet[4], packet[5]]);
-                    if len < 16
-                        || len > packet.len()
-                        || word(packet, 8) != family as u32
-                        || u16::from_ne_bytes([packet[6], packet[7]]) & 16 != 0
-                    {
-                        return Err(invalid());
-                    }
-                    match kind {
-                        2 => return Err(invalid()),
-                        3 if len >= 20 && word(packet, 16) != 0 => return Err(invalid()),
-                        3 => break 'packets,
-                        20 => record(&packet[16..len], &mut out)?,
-                        _ => (),
-                    }
-                    packet = packet.get(len.next_multiple_of(4)..).unwrap_or_default();
+                if parse_packet(&buf[..n as usize], family, &mut out, budget)? {
+                    break;
                 }
             }
         }
     }
+    budget.remaining()?;
     Ok(out)
 }
 #[derive(Default)]
@@ -121,67 +190,56 @@ pub struct Traffic {
     owners: HashMap<u64, (Key, PathBuf)>,
     recent: HashSet<u32>,
     retry: HashMap<u64, f64>,
-    fallback_until: f64,
-    ss: Option<HashMap<(Key, String), u64>>,
+    retry_at: f64,
 }
 impl Traffic {
     pub fn measure(&mut self, ps: &Snapshot, now: f64) -> Option<HashMap<u32, u64>> {
-        if now >= self.fallback_until {
-            if let Ok(s) = snapshot() {
-                self.ss = None;
-                return self.account(ps, now, s);
-            }
-            self.previous = None;
-            self.fallback_until = now + 30.;
-        }
-        let old = self.ss.take();
-        let output = hardware::command("0.3", &["ss", "-tinpHeO", "state", "established"])?;
-        let mut curr = HashMap::new();
-        let mut amounts = HashMap::new();
-        for l in output.lines() {
-            let Some(addr) = l.split_whitespace().nth(2) else {
-                continue;
-            };
-            if ["127.", "[::1]", "[::ffff:127."]
-                .iter()
-                .any(|k| addr.starts_with(k))
-            {
-                continue;
-            }
-            let field = |key: &str| {
-                l.split_once(key)?
-                    .1
-                    .split(|c: char| !c.is_ascii_hexdigit())
-                    .next()
-            };
-            let Some(pid) = field("pid=").and_then(|v| v.parse::<u32>().ok()) else {
-                continue;
-            };
-            let (Some(p), Some(id)) = (ps.get(&pid), field("sk:")) else {
-                continue;
-            };
-            let key = (p.key.clone(), id.to_owned());
-            let total = ["bytes_sent:", "bytes_received:"]
-                .iter()
-                .filter_map(|s| field(s)?.parse::<u64>().ok())
-                .sum::<u64>();
-            if let Some(before) = old.as_ref().and_then(|m| m.get(&key)) {
-                *amounts.entry(pid).or_default() += total.saturating_sub(*before)
-            }
-            curr.insert(key, total);
-        }
-        self.ss = Some(curr);
-        old.map(|_| amounts)
+        self.measure_with(ps, now, Path::new("/proc"), dump)
     }
-    fn account(&mut self, ps: &Snapshot, now: f64, s: Sockets) -> Option<HashMap<u32, u64>> {
-        let old = self.previous.replace(s)?;
-        let sockets = self.previous.as_ref()?;
+    fn measure_with(
+        &mut self,
+        ps: &Snapshot,
+        now: f64,
+        root: &Path,
+        read: impl FnOnce(&mut Budget) -> io::Result<Sockets>,
+    ) -> Option<HashMap<u32, u64>> {
+        if now < self.retry_at {
+            return None;
+        }
+        let mut budget = Budget::new();
+        // Never delegate to ss -p: its descriptor traversal and buffered
+        // output would bypass the limits precisely when the host is busy.
+        let result = read(&mut budget).and_then(|s| self.account(ps, now, s, root, &mut budget));
+        match result {
+            Ok(value) if budget.remaining().is_ok() => value,
+            _ => {
+                *self = Self {
+                    retry_at: now + RETRY_SECONDS,
+                    ..Self::default()
+                };
+                None
+            }
+        }
+    }
+    fn account(
+        &mut self,
+        ps: &Snapshot,
+        now: f64,
+        s: Sockets,
+        root: &Path,
+        budget: &mut Budget,
+    ) -> io::Result<Option<HashMap<u32, u64>>> {
+        let Some(old) = self.previous.replace(s) else {
+            return Ok(None);
+        };
+        let sockets = self.previous.as_ref().unwrap();
         self.owners.retain(|c, _| sockets.contains_key(c));
         self.retry
             .retain(|c, t| *t > now && sockets.contains_key(c));
         let mut missing = HashMap::new();
         let mut amounts = HashMap::new();
         for (&cookie, &(inode, rx, tx)) in sockets {
+            budget.remaining()?;
             let Some(&(i, a, b)) = old.get(&cookie) else {
                 continue;
             };
@@ -192,10 +250,12 @@ impl Traffic {
             let link = PathBuf::from(format!("socket:[{inode}]"));
             if let Some((key, path)) = self.owners.get(&cookie)
                 && ps.get(&key.pid).is_some_and(|p| &p.key == key)
-                && fs::read_link(path).is_ok_and(|v| v == link)
             {
-                *amounts.entry(key.pid).or_default() += delta;
-                continue;
+                charge(&mut budget.links)?;
+                if fs::read_link(path).is_ok_and(|v| v == link) {
+                    *amounts.entry(key.pid).or_default() += delta;
+                    continue;
+                }
             }
             self.owners.remove(&cookie);
             missing.insert(link, (cookie, delta));
@@ -205,10 +265,15 @@ impl Traffic {
             let mut pids: Vec<_> = ps.keys().copied().collect();
             pids.sort_unstable_by_key(|id| !self.recent.contains(id));
             for pid in pids {
-                let Ok(fds) = fs::read_dir(format!("/proc/{pid}/fd")) else {
+                budget.remaining()?;
+                charge(&mut budget.directories)?;
+                let Ok(fds) = fs::read_dir(root.join(pid.to_string()).join("fd")) else {
                     continue;
                 };
-                for fd in fds.flatten() {
+                for fd in fds {
+                    budget.remaining()?;
+                    charge(&mut budget.links)?;
+                    let Ok(fd) = fd else { continue };
                     let path = fd.path();
                     if let Ok(target) = fs::read_link(&path)
                         && let Some((c, d)) = missing.remove(&target)
@@ -217,7 +282,7 @@ impl Traffic {
                         self.owners.insert(c, (ps[&pid].key.clone(), path));
                         *amounts.entry(pid).or_default() += d;
                         if missing.is_empty() {
-                            return Some(amounts);
+                            return Ok(Some(amounts));
                         }
                     }
                 }
@@ -226,7 +291,7 @@ impl Traffic {
                 self.retry.insert(*c, now + 5.);
             }
         }
-        Some(amounts)
+        Ok(Some(amounts))
     }
 }
 #[test]
@@ -247,4 +312,98 @@ fn counters() {
     assert!(s.is_empty());
     a[8] = 1;
     assert!(record(&a[..200], &mut s).is_err())
+}
+
+#[test]
+fn shared_deadline_and_message_cap_include_filtered_rows() {
+    // Loopback is filtered from results but still costs a record.
+    let mut packet = [0u8; 88];
+    packet[..4].copy_from_slice(&88u32.to_ne_bytes());
+    packet[4..6].copy_from_slice(&20u16.to_ne_bytes());
+    let mut budget = Budget::new();
+    budget.deadline = Instant::now() + Duration::from_secs(5);
+    let mut out = Sockets::new();
+    for family in [libc::AF_INET, libc::AF_INET6] {
+        packet[8..12].copy_from_slice(&family.to_ne_bytes());
+        packet[16] = family as u8;
+        for _ in 0..MAX_MESSAGES / 2 {
+            assert!(!parse_packet(&packet, family, &mut out, &mut budget).unwrap());
+        }
+    }
+    assert!(out.is_empty());
+    assert_eq!(
+        parse_packet(&packet, libc::AF_INET6, &mut out, &mut budget)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::QuotaExceeded
+    );
+    budget.deadline = Instant::now();
+    assert_eq!(
+        parse_packet(&packet, libc::AF_INET6, &mut out, &mut budget)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::TimedOut
+    );
+}
+
+#[test]
+fn overload_discards_deltas_and_retries_after_cooldown() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let ps = Snapshot::from([(1, process::test_counter(1))]);
+    let fd = root.join("1/fd");
+    fs::create_dir_all(&fd).unwrap();
+    std::os::unix::fs::symlink("socket:[77]", fd.join("3")).unwrap();
+    let mut t = Traffic::default();
+    let sockets = |n| Ok(Sockets::from([(1, (77, n, 0))]));
+    let sample = |t: &mut Traffic, time, n| t.measure_with(&ps, time, root, |_| sockets(n));
+    assert!(sample(&mut t, 0., 10).is_none());
+    assert_eq!(sample(&mut t, 1., 15).unwrap()[&1], 5);
+    // Cached link checks consume the very same budget as new lookups.
+    assert!(
+        t.measure_with(&ps, 2., root, |b| {
+            b.links = 0;
+            sockets(25)
+        })
+        .is_none()
+    );
+    assert!(t.previous.is_none() && t.owners.is_empty());
+    assert!(
+        t.measure_with(&ps, 11., root, |_| panic!("premature retry"))
+            .is_none()
+    );
+    assert!(sample(&mut t, 12., 1000).is_none());
+    assert_eq!(sample(&mut t, 13., 1003).unwrap()[&1], 3);
+}
+
+#[test]
+fn owner_walk_has_global_caps() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let ps: Snapshot = (1..=513)
+        .map(|id| (id, process::test_counter(id)))
+        .collect();
+    let mut b = Budget::new();
+    b.deadline = Instant::now() + Duration::from_secs(10);
+    let mut t = Traffic::default();
+    let s = |n| Sockets::from([(1, (99, n, 0))]);
+    t.account(&ps, 0., s(0), root, &mut b).unwrap();
+    assert_eq!(
+        t.account(&ps, 1., s(1), root, &mut b).unwrap_err().kind(),
+        io::ErrorKind::QuotaExceeded
+    );
+    assert_eq!(b.directories, 0);
+    let fd = root.join("1/fd");
+    fs::create_dir_all(&fd).unwrap();
+    for n in 0..MAX_LINKS + 100 {
+        std::os::unix::fs::symlink("socket:[42]", fd.join(n.to_string())).unwrap();
+    }
+    let ps = Snapshot::from([(1, process::test_counter(1))]);
+    let mut b = Budget::new();
+    b.deadline = Instant::now() + Duration::from_secs(10);
+    assert_eq!(
+        t.account(&ps, 2., s(2), root, &mut b).unwrap_err().kind(),
+        io::ErrorKind::QuotaExceeded
+    );
+    assert_eq!(b.links, 0);
 }

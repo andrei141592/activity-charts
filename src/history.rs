@@ -1,21 +1,49 @@
 use super::*;
 use std::collections::VecDeque;
 #[derive(Default)]
-pub struct History(pub VecDeque<(f64, Values)>);
+pub struct History {
+    pub samples: VecDeque<(f64, Values)>,
+    ranges: [Option<Range>; VALUE_COUNT],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Range(pub f64, pub f64);
+impl Range {
+    pub fn fraction(self, value: f64) -> f64 {
+        if self.1 > self.0 {
+            ((value - self.0) / (self.1 - self.0)).clamp(0., 1.)
+        } else if self.0 == 0. {
+            0.
+        } else {
+            0.5
+        }
+    }
+    pub fn include(&mut self, value: f64) {
+        self.0 = self.0.min(value);
+        self.1 = self.1.max(value);
+    }
+}
 pub struct Plot {
+    pub ranges: [Option<Range>; VALUE_COUNT],
     pub cols: Vec<Values>,
     pub start: f64,
     pub energy: [Num; 3],
 }
 impl History {
     pub fn append(&mut self, t: f64, v: Values) {
-        if self.0.len() == 3601 {
-            self.0.pop_front();
+        // Keep raw extrema independent of bucket averaging and history eviction.
+        for i in [5, 6, 12, 18] {
+            if let Some(x) = v[i].filter(|x| x.is_finite()) {
+                self.ranges[i].get_or_insert(Range(x, x)).include(x);
+            }
         }
-        self.0.push_back((t, v));
+        if self.samples.len() == 3601 {
+            self.samples.pop_front();
+        }
+        self.samples.push_back((t, v));
     }
     pub fn plot(&self, w: usize, sec: usize) -> Plot {
-        let h = &self.0;
+        let h = &self.samples;
         let &(end, live) = h.back().unwrap();
         let mut cols = vec![[None; VALUE_COUNT]; w];
         let slot = |t: f64| (t * w as f64 / sec as f64).floor() as i64;
@@ -64,6 +92,7 @@ impl History {
             }
         }
         Plot {
+            ranges: self.ranges,
             cols,
             start,
             energy,
@@ -83,6 +112,36 @@ fn clipping() {
         h.append(120.5, [Some(3600.); VALUE_COUNT]);
         assert_eq!(h.plot(width, 120).start, 0.5);
         assert_eq!(h.plot(width, 120).energy[0], Some(120.));
-        h.0.pop_back();
+        h.samples.pop_back();
     }
+}
+
+#[test]
+fn session_ranges_outlive_zoom_eviction_and_history_reset() {
+    let mut h = History::default();
+    for t in 0..3605 {
+        let mut v = [None; VALUE_COUNT];
+        for i in [5, 6, 12, 18] {
+            v[i] = Some(
+                i as f64
+                    + match t {
+                        0 => 2.,
+                        1 => 91.,
+                        _ => 40.,
+                    },
+            );
+        }
+        h.append(t as f64, v);
+    }
+    for sec in [120, 3600] {
+        let p = h.plot(44, sec);
+        for i in [5, 6, 12, 18] {
+            assert_eq!(p.ranges[i], Some(Range(i as f64 + 2., i as f64 + 91.)));
+        }
+        assert!(p.cols.iter().all(|c| c[12] == Some(52.)));
+    }
+    h.samples.clear();
+    h.append(4000., [None; VALUE_COUNT]);
+    assert_eq!(h.plot(44, 120).ranges[12], Some(Range(14., 103.)));
+    assert_eq!(History::default().ranges[12], None);
 }

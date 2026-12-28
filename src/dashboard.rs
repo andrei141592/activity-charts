@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    history::{History, Plot},
+    history::{History, Plot, Range},
     process::{Ranking, Rankings, VRAM},
     sixel::Tiles,
 };
@@ -48,51 +48,47 @@ fn speed(rate: Num) -> String {
     }
     unreachable!()
 }
-fn scale(i: usize, cfg: &Config, p: &Plot) -> f64 {
-    if i >= 3 && cfg.scales[[1, 2, 0][i - 3]] > 0. {
-        return cfg.scales[[1, 2, 0][i - 3]];
+fn scale(i: usize, cfg: &Config, p: &Plot) -> Option<Range> {
+    if i < 3 {
+        return Some(Range(0., 100.));
+    }
+    let ceiling = cfg.scales[[1, 2, 0][i - 3]];
+    if ceiling > 0. {
+        return Some(Range(0., ceiling));
+    }
+    if i == 5 {
+        return p.ranges[12];
     }
     let peak = p
         .cols
         .iter()
-        .map(|v| match i {
-            5 => v[12].unwrap_or_default(),
-            3 | 4 => v[i].unwrap_or_default().max(v[i + 6].unwrap_or_default()),
-            _ => v[i].unwrap_or_default(),
-        })
+        .map(|v| v[i].unwrap_or_default().max(v[i + 6].unwrap_or_default()))
         .fold(0., f64::max);
-    if matches!(i, 3 | 4) {
-        if peak <= 0. {
-            return 0.001;
-        }
-        let step = 10f64.powf(peak.log10().floor() - 1.);
-        return (peak / step).ceil() * step;
+    if peak <= 0. {
+        return Some(Range(0., 0.001));
     }
-    let step = if peak <= 10. {
-        1.
-    } else if i != 5 || peak <= 50. {
-        5.
-    } else if peak <= 200. {
-        10.
-    } else {
-        25.
-    };
-    let result = ((peak / step).ceil() * step).max(1.);
-    if i == 5 { result } else { result.min(100.) }
+    let step = 10f64.powf(peak.log10().floor() - 1.);
+    Some(Range(0., (peak / step).ceil() * step))
 }
-fn overlay(values: &[Num], rows: usize, zero: bool) -> (Vec<Vec<u8>>, Vec<Num>) {
+
+fn bar_height(range: Option<Range>, x: Num, rows: usize) -> usize {
+    let (Some(range), Some(x)) = (range, x) else {
+        return 0;
+    };
+    if x == 0. {
+        return 0;
+    }
+    ((range.fraction(x) * (rows * 8) as f64).ceil() as usize).max(1)
+}
+
+fn overlay(values: &[Num], rows: usize, range: Option<Range>) -> (Vec<Vec<u8>>, Vec<Num>) {
     let mut dots = vec![vec![0; values.len()]; rows];
     let mut ticks = vec![None; rows];
-    let Some(high) = values.iter().flatten().copied().reduce(f64::max) else {
+    let Some(range @ Range(low, high)) = range else {
         return (dots, ticks);
     };
-    let low = if zero {
-        0.
-    } else {
-        values.iter().flatten().copied().reduce(f64::min).unwrap()
-    };
     if high == low {
-        ticks[if zero { 0 } else { rows / 2 }] = Some(low)
+        ticks[if low == 0. { 0 } else { rows / 2 }] = Some(low)
     } else {
         ticks[0] = Some(low);
         ticks[rows - 1] = Some(high);
@@ -107,13 +103,7 @@ fn overlay(values: &[Num], rows: usize, zero: bool) -> (Vec<Vec<u8>>, Vec<Num>) 
             prev = None;
             continue;
         };
-        let frac = if high > low {
-            (v - low) / (high - low)
-        } else if zero {
-            0.
-        } else {
-            0.5
-        };
+        let frac = range.fraction(*v);
         let y = (frac * (rows * 4 - 1) as f64).round_ties_even() as usize;
         dots[y / 4][x] |= bits[0][y % 4] | bits[1][y % 4];
         if let Some(a) = prev {
@@ -229,7 +219,7 @@ impl View {
         self.theme.refresh();
         let plot = h.plot(self.width - 20, seconds);
         self.start = plot.start;
-        let live = &h.0.back().unwrap().1;
+        let live = &h.samples.back().unwrap().1;
         // A header and a bottom border belong to each chart. At the minimum
         // height the bottom corners sit on the plot row itself.
         let available = height - 2;
@@ -543,7 +533,8 @@ impl View {
             header += &ink("─╮", accent);
         }
         self.lines.push(header);
-        let scale = scale(i, &self.cfg, p);
+        let range = scale(i, &self.cfg, p);
+        let Range(low, scale) = range.unwrap_or(Range(0., 0.));
         let values: Vec<_> = p
             .cols
             .iter()
@@ -555,7 +546,21 @@ impl View {
                 }
             })
             .collect();
-        let (dots, ticks) = overlay(&values, rows, memory);
+        let trace_range = if memory {
+            p.ranges[18].map(|Range(a, b)| Range(a / divisor, b / divisor))
+        } else if dual {
+            values
+                .iter()
+                .flatten()
+                .map(|&x| Range(x, x))
+                .reduce(|mut r, x| {
+                    r.include(x.0);
+                    r
+                })
+        } else {
+            sensor.and_then(|k| p.ranges[k])
+        };
+        let (dots, ticks) = overlay(&values, rows, trace_range);
         let traced = ticks.iter().any(Option::is_some);
         let split = if dual { rows / 2 } else { 0 };
         let denominator = (scale * 1000.).ln_1p();
@@ -565,13 +570,7 @@ impl View {
             .map(|c| {
                 if power {
                     let x = c[12].unwrap_or_default();
-                    let size = if x > 0. {
-                        (x.min(scale) * rows as f64 * 8. / scale)
-                            .round_ties_even()
-                            .max(1.)
-                    } else {
-                        0.
-                    };
+                    let size = bar_height(range, c[12], rows) as f64;
                     let a = c[13].unwrap_or_default();
                     let b = c[14].unwrap_or_default();
                     let divisor = x.max(a + b).max(f64::MIN_POSITIVE);
@@ -592,11 +591,7 @@ impl View {
                         0,
                     ]
                 } else {
-                    [
-                        (c[i].unwrap_or_default() * (rows * 8) as f64 / scale).ceil() as usize,
-                        0,
-                        0,
-                    ]
+                    [bar_height(range, c[i], rows), 0, 0]
                 }
             })
             .collect();
@@ -611,28 +606,25 @@ impl View {
             } else {
                 load
             };
-            let mut axis = if power {
-                if level == rows - 1 {
-                    format!("{scale} W")
-                } else if level == 0 {
-                    "0 W".into()
-                } else {
-                    String::new()
-                }
-            } else if dual {
+            let mut axis = if dual {
                 if level == 0 || level == rows - 1 {
                     speed(Some(scale)).replace(".0 ", " ")
                 } else {
                     String::new()
                 }
-            } else if tick {
+            } else if tick && range.is_some() {
+                let value = if rows == 1 || level == rows - 1 {
+                    scale
+                } else if level == 0 {
+                    low
+                } else {
+                    (low + scale) / 2.
+                };
+                let unit = if power { " W" } else { "%" };
+                let label = format!("{value:.2}");
                 format!(
-                    "{}%",
-                    if rows == 1 {
-                        scale
-                    } else {
-                        level as f64 * scale / (rows - 1) as f64
-                    }
+                    "{}{unit}",
+                    label.trim_end_matches('0').trim_end_matches('.')
                 )
             } else {
                 String::new()
@@ -1004,12 +996,52 @@ mod tests {
         out
     }
     #[test]
+    fn session_axes_use_raw_bounds_and_respect_fixed_power() {
+        let cfg = Config::parse("").unwrap();
+        let mut h = History::default();
+        for (t, x) in [(0., 20.), (1., 80.), (500., 50.)] {
+            h.append(t, [Some(x); VALUE_COUNT]);
+        }
+        let p = h.plot(44, 120);
+        let axis = scale(5, &cfg, &p);
+        assert_eq!(axis, Some(Range(20., 80.)));
+        assert_eq!(bar_height(axis, Some(20.), 4), 1);
+        assert_eq!(bar_height(axis, Some(50.), 4), 16);
+        assert_eq!(bar_height(axis, Some(80.), 4), 32);
+        assert_eq!(bar_height(Some(Range(50., 50.)), Some(50.), 4), 16);
+        assert_eq!(bar_height(Some(Range(0., 0.)), Some(0.), 4), 0);
+        for i in [3, 4] {
+            assert_eq!(scale(i, &cfg, &p), Some(Range(0., 50.)));
+        }
+        let fixed = Config::parse("[scales]\npower_watts=100").unwrap();
+        assert_eq!(scale(5, &fixed, &p), Some(Range(0., 100.)));
+    }
+    #[test]
+    fn percentage_axes_stay_fixed_at_every_zoom() {
+        let cfg = Config::parse("").unwrap();
+        let mut h = History::default();
+        for (t, x) in [(0., None), (1., Some(25.)), (500., Some(75.))] {
+            h.append(t, [x; VALUE_COUNT]);
+            for sec in [120, 3600] {
+                let p = h.plot(44, sec);
+                for i in [0, 1, 2] {
+                    let axis = scale(i, &cfg, &p);
+                    assert_eq!(axis, Some(Range(0., 100.)));
+                    assert_eq!(bar_height(axis, None, 4), 0);
+                    for (value, height) in [(0., 0), (25., 8), (75., 24), (100., 32)] {
+                        assert_eq!(bar_height(axis, Some(value), 4), height);
+                    }
+                }
+            }
+        }
+    }
+    #[test]
     fn traces() {
-        let (d, t) = overlay(&[Some(7.), None, Some(12.)], 5, true);
-        assert_eq!(t, [Some(0.), None, Some(6.), None, Some(12.)]);
+        let (d, t) = overlay(&[Some(7.), None, Some(12.)], 5, Some(Range(7., 12.)));
+        assert_eq!(t, [Some(7.), None, Some(9.5), None, Some(12.)]);
         assert!(d.iter().all(|r| r[1] == 0));
         assert_ne!(d[4][2], 0);
-        let (_, t) = overlay(&[Some(50.), Some(65.)], 3, false);
+        let (_, t) = overlay(&[Some(50.), Some(65.)], 3, Some(Range(50., 65.)));
         assert_eq!(t, [Some(50.), None, Some(65.)])
     }
     #[test]
@@ -1162,7 +1194,10 @@ mod tests {
         for (w, height) in [(44, 16), (70, 23), (170, 41), (242, 72)] {
             for sec in [120, 300, 3600] {
                 for n in [1, 150, 3601] {
-                    let history = History(h.0.iter().take(n).copied().collect());
+                    let mut history = History::default();
+                    for &(t, v) in h.samples.iter().take(n) {
+                        history.append(t, v);
+                    }
                     for pixels in [None, Some((11, 25))] {
                         view.cell = pixels;
                         view.frame(&history, w, height, sec, [Some(34.2), None, Some(98.4)]);

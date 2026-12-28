@@ -1,6 +1,6 @@
 [package]
 name = "activity-charts"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 edition = "2024"
 license = "MIT"
 description = "Linux resource charts and process rankings for the terminal"

@@ -244,7 +244,7 @@ pub fn run(config: Config) -> io::Result<()> {
             dirty = true
         }
         let (w, h, cell) = dims;
-        if let Some(&(end, _)) = history.0.back() {
+        if let Some(&(end, _)) = history.samples.back() {
             if dirty {
                 view.cell = if pixels { cell } else { None };
                 view.frame(&history, w, h, WINDOWS[index] * 60, usage);
@@ -326,7 +326,7 @@ pub fn run(config: Config) -> io::Result<()> {
                     Action::Reset => {
                         generation += 1;
                         send.send(generation).map_err(io::Error::other)?;
-                        history = History::default();
+                        history.samples.clear();
                         ranks = Rankings::default();
                         dirty = true
                     }

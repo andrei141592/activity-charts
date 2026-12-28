@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-rc.3 (2026-12-28)
 
+- Keep CPU, GPU and RAM bars on a fixed 0–100% scale across zoom levels and resets.
+- Use session minima and maxima for automatic power, CPU and GPU temperatures, and VRAM. Restart to clear these bounds. Keep manual power ceilings and disk and network scaling unchanged.
 - Bound process scans, socket dumps, descriptor lookups and ranking history. Pause the affected sampler for 10 seconds on overload and mark incomplete totals.
 - Require Linux SOCK_DIAG for TCP process rankings. The external ss fallback could bypass the sampling limits.
 

@@ -2,7 +2,7 @@
 
 Activity Charts is a Rust terminal monitor for Linux and Omarchy. Follow CPU, GPU, power, memory, disk and network activity on one timeline. Hover over a chart to see which apps are busy now and which used the most over the selected interval.
 
-[Download RC2](https://github.com/andrei141592/activity-charts/releases/tag/v1.0.0-rc.2) · [Install](#install) · [Hardware support](docs/compatibility.md) · [Agent API](docs/agent-api.md) · [Performance](docs/performance.md)
+[Download RC3](https://github.com/andrei141592/activity-charts/releases/tag/v1.0.0-rc.3) · [Install](#install) · [Hardware support](docs/compatibility.md) · [Agent API](docs/agent-api.md) · [Performance](docs/performance.md)
 
 ![Activity Charts RC2 in Tokyo Night showing six charts, RAM bars, VRAM dots and two-minute energy rankings](preview.png)
 
@@ -27,7 +27,7 @@ Activity Charts is a Rust terminal monitor for Linux and Omarchy. Follow CPU, GP
 
 The previews use the RC2 renderer in Foot with recorded sensor history. VRAM readings, process rankings and optional subscription meters use example data. The demo plays at three times normal speed.
 
-The source checkout includes [sampling limits](#sampling-limits) added after the RC2 binary was published. Use the source build for these changes.
+RC3 fixes CPU, GPU and RAM scales at 0–100% and adds [sampling limits](#sampling-limits). The previews above show the earlier adaptive percentage axes.
 
 ## Omarchy bar widget
 
@@ -59,7 +59,7 @@ This removes the widget checkout. A separate standalone installation and persona
 
 ### Standalone executable
 
-On Linux x86-64 with glibc 2.39 or newer, download `activity-charts` and `SHA256SUMS` from [the RC2 release](https://github.com/andrei141592/activity-charts/releases/tag/v1.0.0-rc.2) into an empty directory. Verify the checksum before running the dashboard.
+On Linux x86-64 with glibc 2.39 or newer, download `activity-charts` and `SHA256SUMS` from [the RC3 release](https://github.com/andrei141592/activity-charts/releases/tag/v1.0.0-rc.3) into an empty directory. Verify the checksum before running the dashboard.
 
 ```sh
 sha256sum --check SHA256SUMS
@@ -147,11 +147,11 @@ The selected time window starts at full width, with empty space for time before 
 
 Power shows current watts in the header and accumulated energy (Wh) in the right column. Total, CPU and GPU use elapsed time between raw readings within the visible graph. Missing readings contribute no energy. Zooming or scrolling changes the interval, and reset clears it. Total follows the plotted source, so battery discharge can include devices beyond the CPU and GPU.
 
-CPU, GPU, memory and power bars start at zero and scale to the rounded visible peak. The Memory panel shows RAM bars on the left percentage axis and VRAM dots on the right GB or GiB axis. Both scales start at zero and adapt independently. The hottest RAM temperature appears only when available.
+CPU, GPU and RAM bars always use a fixed 0–100% axis. Automatic power scaling uses the lowest and highest raw wattage readings since launch. Zoom, resize, history eviction and `r` keep those bounds. Restart the dashboard to clear them. Missing samples do not set bounds. A constant positive power reading sits halfway up the chart. The Memory panel shows RAM bars on the left percentage axis and VRAM dots on the right GB or GiB axis. VRAM tracks its own session minimum and maximum. The hottest RAM temperature appears only when available.
 
 Disk and network each use the larger peak of both directions, with logarithmic height proportional to `log(1 + rate in kB/s)`. In `[scales]`, zero enables automatic scaling for power, disk and network. Positive values retain fixed ceilings for existing configurations.
 
-CPU, GPU, disk and network temperatures overlay the bars across the full plot height. Read load or transfer rate on the left and °C on the right. Each temperature axis follows its lowest and highest visible column averages. Constant temperatures stay centered. Missing readings leave gaps.
+CPU, GPU, disk and network temperatures overlay the bars across the full plot height. Read load or transfer rate on the left and °C on the right. CPU and GPU temperatures use session extremes. Disk and network temperatures follow visible column averages. Constant temperatures stay centered. Missing readings leave gaps.
 
 On Foot and other terminals reporting SIXEL support and cell dimensions, temperature and memory dots have contrasting outlines on a transparent layer above the bars. Bar colors and fractional heights stay unchanged. In text-only terminals, a partially filled cell retains its bar and omits the dots at that crossing.
 

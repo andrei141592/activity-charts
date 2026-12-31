@@ -19,7 +19,7 @@ Copy [activity.example.toml](../activity.example.toml) to `~/.config/activity-ch
 | subscriptions.refresh_seconds | Local polling period, 5–3600 seconds |
 | subscriptions.antigravity | Exact group name and refresh_seconds from 60 to 86400 |
 
-Run `activity-charts sensors` before selecting a specific device. Automatic disk selection prefers a non-removable NVMe device, then other non-removable devices. Network totals include physical interfaces. Automatic GPU selection skips suspended cards at startup and prefers NVIDIA, then AMD, then Intel. Explicitly selecting a GPU can wake it. Use "off" on a laptop if keeping the discrete GPU asleep is more important than tracking it.
+Run `activity-charts sensors` before selecting a specific device. Automatic disk selection prefers a non-removable NVMe device, then other non-removable devices. Network totals include physical interfaces. Automatic GPU selection skips suspended cards at startup and prefers NVIDIA, then AMD, then Intel. Every five seconds the dashboard checks for a higher-priority active GPU and switches when readings become available. Existing samples remain in the chart. Explicitly selecting a GPU can wake it. Use "off" on a laptop if keeping the discrete GPU asleep is more important than tracking it.
 
 ## Troubleshooting
 

@@ -181,8 +181,9 @@ class Commands(unittest.TestCase):
         cache = self.home / ".cache/activity-charts/claude.json"
         status = {"rate_limits": {"seven_day": {"used_percentage": 42, "resets_at": 200}}}
         status["private"] = "ignored"
-        for payload in (status, {}):
-            subprocess.run(
+        both = {"rate_limits": {**status["rate_limits"], "five_hour": {"used_percentage": 83, "resets_at": 100}}}
+        for payload in (status, both, {}):
+            result = subprocess.run(
                 self.cmd + ["--claude-status"],
                 env=self.env,
                 input=json.dumps(payload),
@@ -191,6 +192,10 @@ class Commands(unittest.TestCase):
                 capture_output=True,
             )
             if payload:
-                self.assertEqual(json.loads(cache.read_text()), {"used": 42, "reset": 200})
+                expected = {"used": 42, "reset": 200}
+                if payload is both:
+                    expected["five_hour"] = {"used": 83, "reset": 100}
+                    self.assertIn("weekly 42% used · 5h 83% used", result.stdout)
+                self.assertEqual(json.loads(cache.read_text()), expected)
                 self.assertEqual(cache.stat().st_mode & 0o777, 0o600)
         self.assertFalse(cache.exists())

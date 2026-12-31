@@ -89,6 +89,30 @@ fn has(binary: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|p| std::env::split_paths(&p).any(|p| p.join(binary).is_file()))
 }
+fn drm_cards(root: &Path) -> Vec<PathBuf> {
+    let mut cards = files(root.join("class/drm"));
+    cards.retain(|p| {
+        name(p)
+            .strip_prefix("card")
+            .is_some_and(|s| s.parse::<u32>().is_ok())
+    });
+    cards
+}
+fn gpu_priority(vendor: &str) -> u8 {
+    match vendor {
+        "NVIDIA" => 0,
+        "AMD" => 1,
+        "Intel" => 2,
+        _ => 3,
+    }
+}
+fn active_gpu(cards: &[PathBuf]) -> Option<PathBuf> {
+    cards
+        .iter()
+        .filter(|p| read(p.join("device/power/runtime_status")) != "suspended")
+        .min_by_key(|p| gpu_priority(vendor(p)))
+        .cloned()
+}
 pub struct Hardware {
     pub info: Value,
     pub model: String,
@@ -195,23 +219,13 @@ impl Hardware {
                 }
             })
         });
-        let mut cards = files(root.join("class/drm"));
-        cards.retain(|p| {
-            name(p)
-                .strip_prefix("card")
-                .is_some_and(|s| s.parse::<u32>().is_ok())
-        });
+        let cards = drm_cards(root);
         let available = json!({"gpu":names(&cards),"network":names(&devices),"disk":names(&disks),"battery":available_bats});
-        if choice("gpu") == "auto" {
-            cards.retain(|p| read(p.join("device/power/runtime_status")) != "suspended")
-        }
-        cards.sort_by_key(|p| match vendor(p) {
-            "NVIDIA" => 0,
-            "AMD" => 1,
-            "Intel" => 2,
-            _ => 3,
-        });
-        let card = select(&cards, "gpu");
+        let card = if choice("gpu") == "auto" {
+            active_gpu(&cards)
+        } else {
+            select(&cards, "gpu")
+        };
         let vendor = card.as_deref().map(vendor).unwrap_or("");
         let monitor = card.as_ref().and_then(|p| {
             files(p.join("device/hwmon"))
@@ -273,6 +287,38 @@ impl Hardware {
             smi,
             busy: None,
         }
+    }
+    // A discrete card may be asleep or still registering during login.
+    // Keep disk/network counter sources and the existing chart history intact.
+    pub fn refresh_gpu(&mut self, cfg: &Value, root: &Path) -> bool {
+        if cfg["gpu"].as_str().unwrap_or("auto") != "auto" || self.vendor == "NVIDIA" {
+            return false;
+        }
+        let Some(card) = active_gpu(&drm_cards(root)) else {
+            return false;
+        };
+        if self.card.is_some() && gpu_priority(vendor(&card)) >= gpu_priority(self.vendor) {
+            return false;
+        }
+        let mut next = Self::discover(cfg, root);
+        if next.card.as_ref() != Some(&card) || next.gpu().iter().all(Option::is_none) {
+            return false;
+        }
+        for key in ["vendor", "model", "gpu_backend"] {
+            self.info[key] = next.info[key].take();
+        }
+        self.info["selected"]["gpu"] = next.info["selected"]["gpu"].take();
+        self.info["available"]["gpu"] = next.info["available"]["gpu"].take();
+        self.info["temperatures"]["gpu"] = next.info["temperatures"]["gpu"].take();
+        self.model = next.model;
+        self.vendor = next.vendor;
+        self.card = next.card;
+        self.monitor = next.monitor;
+        self.graphics = next.graphics;
+        self.nv = next.nv;
+        self.smi = next.smi;
+        self.busy = next.busy;
+        true
     }
     pub fn gpu(&mut self) -> [Num; 5] {
         let Some(card) = &self.card else {
@@ -617,5 +663,23 @@ mod tests {
         assert_eq!(h.vendor, "Intel");
         assert_eq!(h.gpu()[0], None);
         assert_eq!(h.gpu()[0], Some(0.));
+        let root = d.path();
+        assert!(!h.refresh_gpu(&json!({}), root));
+        setup(
+            root,
+            &[("class/drm/card1/device/power/runtime_status", "active")],
+        );
+        assert!(!h.refresh_gpu(&json!({}), root));
+        setup(root, &[("class/drm/card1/device/gpu_busy_percent", "37")]);
+        for choice in ["off", "card0"] {
+            let cfg = json!({"gpu":choice});
+            let mut fixed = Hardware::discover(&cfg, root);
+            assert!(!fixed.refresh_gpu(&cfg, root));
+        }
+        assert!(h.refresh_gpu(&json!({}), root));
+        assert_eq!(h.info["selected"]["gpu"], "card1");
+        assert_eq!(h.model, "NVIDIA");
+        assert_eq!(h.gpu()[0], Some(37.));
+        assert!(!h.refresh_gpu(&json!({}), root));
     }
 }

@@ -1,6 +1,6 @@
 # Local checkout build. Use tools/arch-package to isolate the makepkg workspace.
 pkgname=activity-charts
-pkgver=1.0.0rc3
+pkgver=1.0.0rc4
 pkgrel=1
 pkgdesc='Linux terminal activity charts and structured system metrics'
 arch=('x86_64' 'aarch64')

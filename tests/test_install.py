@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -150,4 +151,30 @@ class Installer(unittest.TestCase):
     def test_remove_must_be_explicit(self):
         self.install()
         self.install("--r", success=False)
+        self.assertTrue(self.launcher.exists())
+
+    def test_device_renumbering(self):
+        self.install()
+        receipt = Path(self.env["XDG_CONFIG_HOME"]) / "activity-charts/.install-v1.json"
+        records = json.loads(receipt.read_text())
+        entry = records["activity-charts-v1"][str(self.launcher)]
+        btrfs = len(entry) == 5
+        entry[0] = 54 if entry[0] != 54 else 55
+        args = ("--previous-btrfs-device", str(entry[0]))
+        del entry[4:]
+        receipt.write_text(json.dumps(records))
+        self.install(success=False)
+        self.install(*args, success=btrfs)
+        if btrfs:
+            records = json.loads(receipt.read_text())
+            entry = records["activity-charts-v1"][str(self.launcher)]
+            self.assertEqual(len(entry), 5)
+            entry[0] += 1
+            receipt.write_text(json.dumps(records))
+            self.install()
+        other = self.repo / "copy"
+        shutil.copy2(self.launcher, other)
+        other.replace(self.launcher)
+        self.install(*args, success=False)
+        self.install("--remove")
         self.assertTrue(self.launcher.exists())

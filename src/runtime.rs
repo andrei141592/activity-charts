@@ -147,13 +147,14 @@ fn zoom(index: usize, longer: bool) -> usize {
     }
 }
 struct Sample {
+    gpu_model: Option<String>,
     generation: usize,
     start: f64,
     end: f64,
     values: Values,
     metrics: Metrics,
     factor: f64,
-    usage: [Num; 3],
+    usage: [Num; 4],
     time: String,
 }
 fn work(
@@ -170,6 +171,7 @@ fn work(
         return;
     }
     let mut generation = 0;
+    let mut check_gpu = monotonic() + 5.;
     'reset: loop {
         let mut old = hw.counters();
         let mut sampler = Sampler::start(None);
@@ -186,12 +188,20 @@ fn work(
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 _ => (),
             }
+            let mut gpu_model = None;
+            if monotonic() >= check_gpu {
+                check_gpu = monotonic() + 5.;
+                if hw.refresh_gpu(&config.data["hardware"], Path::new("/sys")) {
+                    gpu_model = Some(hw.model.clone());
+                }
+            }
             let new = hw.counters();
             let v = hw.sample(&old, &new);
             let (metrics, factor) =
                 sampler.sample(&mut hw, new.ticks - old.ticks, new.time - old.time, &v);
             monitor.update(&config, new.time);
             let data = Sample {
+                gpu_model,
                 generation,
                 start: old.time,
                 end: new.time,
@@ -227,7 +237,7 @@ pub fn run(config: Config) -> io::Result<()> {
     let mut previous: Vec<String> = vec![];
     let mut dirty = true;
     let mut mouse = None;
-    let mut usage = [None; 3];
+    let mut usage = [None; 4];
     let mut stamp = String::new();
     let mut generation = 0;
     let mut pixels = false;
@@ -300,6 +310,9 @@ pub fn run(config: Config) -> io::Result<()> {
         if fds[1].revents != 0 {
             reader.read_exact(&mut [0])?;
             let s = rx.recv().map_err(io::Error::other)?;
+            if let Some(model) = s.gpu_model {
+                view.set_gpu_model(&model);
+            }
             if s.generation == generation {
                 history.append(s.end, s.values);
                 ranks.push(s.start, s.end, s.metrics, s.factor);

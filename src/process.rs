@@ -625,7 +625,7 @@ mod tests {
             &json!({}),
             16e9,
         );
-        view.frame(&h, 170, 41, 120, [Some(30.), None, None]);
+        view.frame(&h, 170, 41, 120, [Some(30.), None, None, None]);
         let idle = view.with_hover(None, &r, "12:00:00", 300.);
         assert!(idle[39].contains("Codex weekly"));
         assert!(idle[40].contains("Top energy 2m  1. chrome ~0.3000 Wh  2. example"));
@@ -636,7 +636,7 @@ mod tests {
                 assert_eq!(line.matches("chrome").count(), 1);
             }
         }
-        view.frame(&h, 170, 41, 300, [Some(30.), None, None]);
+        view.frame(&h, 170, 41, 300, [Some(30.), None, None, None]);
         let longer = view.with_hover(None, &r, "12:00:00", 300.);
         assert!(longer[40].contains("Top energy 5m  1. example ~1.2667 Wh  2. chrome"));
     }
@@ -657,7 +657,7 @@ mod tests {
         }
         let mut view =
             crate::dashboard::View::new(Config::parse("").unwrap(), "", &json!({}), 16e9);
-        view.frame(&h, 170, 41, 120, [None; 3]);
+        view.frame(&h, 170, 41, 120, [None; 4]);
         let y = (0..41).find(|&y| view.panel_at((0, y)) == Some(2)).unwrap();
         for (x, app, size) in [(84, "example", 1), (85, "blender", 2), (84, "example", 1)] {
             let lines = view.with_hover(view.panel_at((x, y)), &r, "12:00:00", 60.);

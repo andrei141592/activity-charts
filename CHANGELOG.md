@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc.4 (2026-12-31)
+
+- Check every five seconds for a higher-priority active GPU in automatic mode. Switch once readings are available and keep earlier samples. Explicit GPU selections and `off` stay unchanged.
+- Track Btrfs filesystem and subvolume identity across device renumbering. Support one-time migration of verified legacy receipts during installation.
+- Show Claude five-hour and weekly usage separately with independent reset times. Existing weekly caches still work. Subscription meters remain opt-in.
+
 ## 1.0.0-rc.3 (2026-12-28)
 
 - Keep CPU, GPU and RAM bars on a fixed 0–100% scale across zoom levels and resets.

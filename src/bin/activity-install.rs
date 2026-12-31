@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
+    os::fd::AsRawFd,
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
@@ -18,6 +19,9 @@ struct Args {
     omarchy: bool,
     #[arg(long)]
     skill: bool,
+    /// Migrate a reviewed legacy Btrfs receipt after device renumbering.
+    #[arg(long, conflicts_with = "remove")]
+    previous_btrfs_device: Option<u64>,
 }
 fn parents(p: &Path) -> Result<()> {
     for d in p.ancestors().skip(1) {
@@ -30,6 +34,22 @@ fn parents(p: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+// Btrfs subvolumes get anonymous device numbers that may change on reboot.
+// Linux statfs includes the subvolume in the filesystem ID.
+fn btrfs_id(file: &File) -> io::Result<Option<[i32; 2]>> {
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    if unsafe { libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let stat = unsafe { stat.assume_init() };
+    if stat.f_type != libc::BTRFS_SUPER_MAGIC {
+        return Ok(None);
+    }
+    // Linux fsid_t is two 32-bit words with private fields in libc.
+    Ok(Some(unsafe {
+        std::mem::transmute::<libc::fsid_t, [i32; 2]>(stat.f_fsid)
+    }))
 }
 fn fingerprint(p: &Path) -> Result<Option<Value>> {
     parents(p)?;
@@ -51,20 +71,45 @@ fn fingerprint(p: &Path) -> Result<Option<Value>> {
     }
     let mut digest = Sha256::new();
     io::copy(&mut f, &mut digest)?;
-    Ok(Some(json!([
+    let mut fields = json!([
         m.dev(),
         m.ino(),
         m.ctime() * 1_000_000_000 + m.ctime_nsec(),
         format!("{:x}", digest.finalize())
-    ])))
+    ]);
+    if let Some(id) = btrfs_id(&f)? {
+        fields.as_array_mut().unwrap().push(json!(id));
+    }
+    Ok(Some(fields))
 }
 fn key(p: &Path) -> Result<&str> {
     p.to_str().ok_or_else(|| "invalid installation path".into())
 }
-fn check(p: &Path, records: &Value) -> Result<Option<Value>> {
+fn matches_record(old: &Value, current: &Value, previous: Option<u64>) -> bool {
+    if old == current {
+        return true;
+    }
+    let (Some(a), Some(b)) = (old.as_array(), current.as_array()) else {
+        return false;
+    };
+    if b.len() != 5 || a.len() < 4 || a[1..4] != b[1..4] {
+        return false;
+    }
+    match a.len() {
+        5 => a[4] == b[4],
+        4 => {
+            a[0] == b[0]
+                || previous.is_some_and(|dev| libc::major(dev) == 0 && a[0].as_u64() == Some(dev))
+        }
+        _ => false,
+    }
+}
+fn check(p: &Path, records: &Value, previous: Option<u64>) -> Result<Option<Value>> {
     let current = fingerprint(p)?;
     if let Some(ref f) = current
-        && records.get(key(p)?) != Some(f)
+        && !records
+            .get(key(p)?)
+            .is_some_and(|old| matches_record(old, f, previous))
     {
         return Err(format!("Unmanaged or changed file: {}", p.display()).into());
     }
@@ -150,7 +195,7 @@ fn run(a: Args) -> Result<()> {
             if records.get(key(p)?).is_none() {
                 continue;
             }
-            match check(p, &records) {
+            match check(p, &records, None) {
                 Ok(Some(_)) => {
                     fs::remove_file(p)?;
                     if p.starts_with(&skill) {
@@ -188,7 +233,7 @@ fn run(a: Args) -> Result<()> {
                 p,
                 fs::read(src)?,
                 if i == 0 { 0o755 } else { 0o644 },
-                check(p, &records)?,
+                check(p, &records, a.previous_btrfs_device)?,
             ));
         }
     }
@@ -216,5 +261,33 @@ fn main() {
     if let Err(e) = run(Args::parse()) {
         eprintln!("install: {e}");
         std::process::exit(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn btrfs_renumbering() {
+        let now = json!([55, 123, 456, "digest", [22, 33]]);
+        let old = json!([54, 123, 456, "digest", [22, 33]]);
+        let legacy = json!([54, 123, 456, "digest"]);
+        assert!(matches_record(&old, &now, None));
+        assert!(!matches_record(&legacy, &now, None));
+        assert!(!matches_record(&legacy, &now, Some(53)));
+        assert!(matches_record(&legacy, &now, Some(54)));
+        assert!(!matches_record(
+            &legacy,
+            &json!([55, 123, 456, "digest"]),
+            Some(54)
+        ));
+        for i in 1..=4 {
+            let mut changed = now.clone();
+            changed[i] = json!(999);
+            assert!(!matches_record(&old, &changed, Some(54)));
+            if i < 4 {
+                assert!(!matches_record(&legacy, &changed, Some(54)));
+            }
+        }
     }
 }

@@ -13,26 +13,39 @@ pub fn claude() -> Result<(), Box<dyn std::error::Error>> {
     if !payload.is_object() {
         return Err("invalid Claude status".into());
     }
-    let v = &payload["rate_limits"]["seven_day"];
+    let mut record = json!({});
+    let mut labels = Vec::new();
+    for (key, label) in [("seven_day", "weekly"), ("five_hour", "5h")] {
+        let v = &payload["rate_limits"][key];
+        if v.is_null() || v == &json!({}) {
+            continue;
+        }
+        let used = percent(&v["used_percentage"]).ok_or("invalid Claude status")?;
+        let reset = v["resets_at"].as_i64().ok_or("invalid Claude status")?;
+        let window = json!({"used":used,"reset":reset});
+        if key == "seven_day" {
+            record = window;
+        } else {
+            record["five_hour"] = window;
+        }
+        labels.push(format!("{label} {used}% used"));
+    }
     let path = cache();
-    if v.is_null() || v == &json!({}) {
+    if labels.is_empty() {
         if path.exists() {
             fs::remove_file(path)?
         }
         return Ok(());
     }
-    let used = percent(&v["used_percentage"]).ok_or("invalid Claude status")?;
-    let reset = v["resets_at"].as_i64().ok_or("invalid Claude status")?;
     let dir = path.parent().unwrap();
     fs::create_dir_all(dir)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    write!(tmp, "{}", json!({"used":used,"reset":reset}))?;
+    write!(tmp, "{record}")?;
     tmp.persist(path)?;
-    println!("Claude weekly {used}% used");
+    println!("Claude {}", labels.join(" · "));
     Ok(())
 }
-fn claude_value(now: i64) -> Num {
-    let v: Value = serde_json::from_slice(&fs::read(cache()).ok()?).ok()?;
+fn claude_value(v: &Value, now: i64) -> Num {
     percent(&v["used"]).filter(|_| v["reset"].as_i64().unwrap_or(0) > now)
 }
 type Weekly = (String, i64, f64);
@@ -122,7 +135,7 @@ fn weekly_group(payload: &Value, group: &str) -> Num {
 }
 #[derive(Default)]
 pub struct Monitor {
-    pub values: [Num; 3],
+    pub values: [Num; 4],
     next: f64,
     next_ag: f64,
     job: Option<std::thread::JoinHandle<Num>>,
@@ -137,7 +150,13 @@ impl Monitor {
             match s.as_str() {
                 "codex" if time >= self.next => self.values[0] = codex(),
                 "claude" if time >= self.next => {
-                    self.values[1] = claude_value(Local::now().timestamp())
+                    let v: Value = fs::read(cache())
+                        .ok()
+                        .and_then(|b| serde_json::from_slice(&b).ok())
+                        .unwrap_or_default();
+                    let now = Local::now().timestamp();
+                    self.values[1] = claude_value(&v, now);
+                    self.values[3] = claude_value(&v["five_hour"], now);
                 }
                 "antigravity" if time >= self.next_ag && self.job.is_none() => {
                     let group = options["antigravity"]["group"].as_str().unwrap().to_owned();
@@ -170,4 +189,12 @@ fn antigravity_group() {
     }]}}});
     assert_eq!(weekly_group(&payload, "GPU"), Some(13.));
     assert_eq!(weekly_group(&payload, "Other"), None)
+}
+
+#[test]
+fn separate_resets() {
+    let v = json!({"used":43,"reset":500,"five_hour":{"used":90,"reset":100}});
+    assert_eq!(claude_value(&v["five_hour"], 99), Some(90.));
+    assert_eq!(claude_value(&v["five_hour"], 100), None);
+    assert_eq!(claude_value(&v, 100), Some(43.));
 }

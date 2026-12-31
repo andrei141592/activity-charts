@@ -157,12 +157,20 @@ pub struct View {
     pub seconds: usize,
     pub cell: Option<(usize, usize)>,
 }
+fn gpu_title(model: &str) -> String {
+    if model.is_empty() {
+        "GPU".into()
+    } else {
+        format!("GPU · {}", short(model, 25))
+    }
+}
 impl View {
+    pub fn set_gpu_model(&mut self, model: &str) {
+        self.titles[1] = gpu_title(model);
+    }
     pub fn new(cfg: Config, model: &str, info: &Value, total: f64) -> Self {
         let mut titles = ["CPU", "GPU", "Memory", "Disk", "Network", "Power"].map(String::from);
-        if !model.is_empty() {
-            titles[1] += &format!(" · {}", short(model, 25))
-        }
+        titles[1] = gpu_title(model);
         if let Some(d) = info["selected"]["disk"].as_str() {
             titles[3] += &format!(
                 " · {}",
@@ -207,7 +215,7 @@ impl View {
     fn ink(&self, s: &str, f: Color, bold: bool) -> String {
         paint(s, f, self.bg(), bold)
     }
-    pub fn frame(&mut self, h: &History, w: usize, height: usize, seconds: usize, usage: [Num; 3]) {
+    pub fn frame(&mut self, h: &History, w: usize, height: usize, seconds: usize, usage: [Num; 4]) {
         self.lines.clear();
         self.targets.clear();
         if w < 44 || height < 16 {
@@ -745,9 +753,17 @@ impl View {
             self.lines.push(ink(&text, accent))
         }
     }
-    fn meters(&self, space: usize, usage: [Num; 3]) -> String {
+    fn meters(&self, space: usize, usage: [Num; 4]) -> String {
         let blank = |n| self.ink(&" ".repeat(n), self.fg(), false);
-        let count = self.cfg.subs.len();
+        let keys: Vec<_> = self
+            .cfg
+            .subs
+            .iter()
+            .flat_map(|key| {
+                std::iter::once(key.as_str()).chain((key == "claude").then_some("session"))
+            })
+            .collect();
+        let count = keys.len();
         if count == 0 {
             return blank(space);
         }
@@ -758,13 +774,18 @@ impl View {
             let mut parts = vec![];
             let gap = if mode < 2 { 3 } else { 1 };
             let mut base = gap * (count - 1);
-            for key in &self.cfg.subs {
-                let (name, x, col) = match key.as_str() {
+            for &key in &keys {
+                let (name, x, col) = match key {
                     "codex" => ("Codex", usage[0], self.blue()),
                     "claude" => ("Claude", usage[1], self.trace()),
+                    "session" => ("Claude", usage[3], self.trace()),
                     _ => ("Antigravity", usage[2], self.theme.get("green", 0x9ece6a)),
                 };
                 let label = match mode {
+                    0 if key == "session" => "Claude 5h ".into(),
+                    _ if key == "session" => "5h ".into(),
+                    2 if key == "claude" => "Claude 7d ".into(),
+                    3 if key == "claude" => "CL7d ".into(),
                     0 => format!("{name} weekly "),
                     1 => format!("{name} 7d "),
                     2 => format!("{name} "),
@@ -1054,7 +1075,7 @@ mod tests {
             &json!({"selected":{"disk":"nvme0n1"}}),
             16e9,
         );
-        view.frame(&h, 170, 41, 120, [None; 3]);
+        view.frame(&h, 170, 41, 120, [None; 4]);
         let headers: Vec<_> = view
             .lines
             .iter()
@@ -1086,7 +1107,7 @@ mod tests {
         v[2] = Some(100.);
         v[17] = Some(41.);
         h.append(0., v);
-        view.frame(&h, 170, 41, 120, [None; 3]);
+        view.frame(&h, 170, 41, 120, [None; 4]);
         let text = plain(&view.lines.join("\n"));
         assert!(text.contains("RAM 100.0% 16.00 / 16.00 GiB · 41.0°C"));
         assert!(!text.contains("VRAM"));
@@ -1096,7 +1117,7 @@ mod tests {
         v[19] = v[18];
         h.append(1., v);
         for w in [44, 70, 80, 170] {
-            view.frame(&h, w, 41, 120, [None; 3]);
+            view.frame(&h, w, 41, 120, [None; 4]);
             let header = view
                 .lines
                 .iter()
@@ -1110,7 +1131,7 @@ mod tests {
             }
         }
         h.append(2., [None; VALUE_COUNT]);
-        view.frame(&h, 170, 41, 120, [None; 3]);
+        view.frame(&h, 170, 41, 120, [None; 4]);
         assert!(view.lines.iter().any(|s| s.contains("VRAM dots —")));
     }
     #[test]
@@ -1122,7 +1143,7 @@ mod tests {
         for height in 16..=45 {
             for w in [44, 80, 170] {
                 for seconds in [120, 3600] {
-                    view.frame(&h, w, height, seconds, [None; 3]);
+                    view.frame(&h, w, height, seconds, [None; 4]);
                     let first = view.targets.len();
                     assert_eq!(height - first, 2);
                     let panel_height = (height - 2) / 6;
@@ -1173,6 +1194,20 @@ mod tests {
         }
     }
     #[test]
+    fn claude_windows_keep_distinct_labels_in_compact_layouts() {
+        let cfg = Config::parse("[subscriptions]\nenabled=['codex','claude']").unwrap();
+        let view = View::new(cfg, "GPU", &json!({}), 16e9);
+        let usage = [Some(19.), Some(32.), None, Some(93.)];
+        for width in [32, 54, 140] {
+            let line = plain(&view.meters(width, usage));
+            assert_eq!(len(&line), width);
+            assert!(line.contains("weekly") || line.contains("7d"));
+            assert!(line.contains("32%") && line.contains("5h") && line.contains("93%"));
+        }
+        let legacy = plain(&view.meters(140, [None, Some(32.), None, None]));
+        assert!(legacy.contains("32%") && legacy.contains("5h") && legacy.contains('—'));
+    }
+    #[test]
     fn layout_and_pixels() {
         let cfg =
             Config::parse("[subscriptions]\nenabled=['codex','claude','antigravity']").unwrap();
@@ -1200,7 +1235,13 @@ mod tests {
                     }
                     for pixels in [None, Some((11, 25))] {
                         view.cell = pixels;
-                        view.frame(&history, w, height, sec, [Some(34.2), None, Some(98.4)]);
+                        view.frame(
+                            &history,
+                            w,
+                            height,
+                            sec,
+                            [Some(34.2), None, Some(98.4), Some(77.)],
+                        );
                         assert_eq!(view.lines.len(), height);
                         for s in &view.lines {
                             let line = plain(s);

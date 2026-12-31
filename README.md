@@ -2,7 +2,7 @@
 
 Activity Charts is a Rust terminal monitor for Linux and Omarchy. Follow CPU, GPU, power, memory, disk and network activity on one timeline. Hover over a chart to see which apps are busy now and which used the most over the selected interval.
 
-[Download RC3](https://github.com/andrei141592/activity-charts/releases/tag/v1.0.0-rc.3) · [Install](#install) · [Hardware support](docs/compatibility.md) · [Agent API](docs/agent-api.md) · [Performance](docs/performance.md)
+[Download RC4](https://github.com/andrei141592/activity-charts/releases/tag/v1.0.0-rc.4) · [Install](#install) · [Hardware support](docs/compatibility.md) · [Agent API](docs/agent-api.md) · [Performance](docs/performance.md)
 
 ![Activity Charts RC2 in Tokyo Night showing six charts, RAM bars, VRAM dots and two-minute energy rankings](preview.png)
 
@@ -27,7 +27,7 @@ Activity Charts is a Rust terminal monitor for Linux and Omarchy. Follow CPU, GP
 
 The previews use the RC2 renderer in Foot with recorded sensor history. VRAM readings, process rankings and optional subscription meters use example data. The demo plays at three times normal speed.
 
-RC3 fixes CPU, GPU and RAM scales at 0–100% and adds [sampling limits](#sampling-limits). The previews above show the earlier adaptive percentage axes.
+RC4 detects higher-priority GPUs as they wake up, supports Btrfs device renumbering and adds a five-hour Claude meter. RC3 fixes CPU, GPU and RAM scales at 0–100% and adds [sampling limits](#sampling-limits). The previews above show the earlier adaptive percentage axes.
 
 ## Omarchy bar widget
 
@@ -59,7 +59,7 @@ This removes the widget checkout. A separate standalone installation and persona
 
 ### Standalone executable
 
-On Linux x86-64 with glibc 2.39 or newer, download `activity-charts` and `SHA256SUMS` from [the RC3 release](https://github.com/andrei141592/activity-charts/releases/tag/v1.0.0-rc.3) into an empty directory. Verify the checksum before running the dashboard.
+On Linux x86-64 with glibc 2.39 or newer, download `activity-charts` and `SHA256SUMS` from [the RC4 release](https://github.com/andrei141592/activity-charts/releases/tag/v1.0.0-rc.4) into an empty directory. Verify the checksum before running the dashboard.
 
 ```sh
 sha256sum --check SHA256SUMS
@@ -83,6 +83,8 @@ activity-charts
 The installer builds one executable in `~/.local/bin`. Keep that directory on PATH. It preserves existing configuration. Use `./install` alone for just the terminal dashboard. The optional switches register a desktop launcher and a skill under `~/.agents/skills/activity-charts`. The privileged power reader is separate and opt-in.
 
 `./install --remove` preserves settings and removes only unchanged files recorded by this installer in `${XDG_CONFIG_HOME:-~/.config}/activity-charts/.install-v1.json`. Use the same HOME and XDG directories for upgrades and removal. The installer refuses to overwrite untracked or changed launchers, desktop entries and icons, and does not follow symlinks at those destinations or in their parent directories. For older installs without a receipt, inspect and move any conflicting files aside before reinstalling.
+
+On Btrfs, new receipts also record the filesystem and subvolume identity from `statfs` so device renumbering across boots does not block upgrades. For a legacy four-field record, check the original path, owner, inode, nanosecond ctime and SHA-256 against the existing installation. Only after confirming that the anonymous device number alone changed, run `./install --previous-btrfs-device OLD_NUMBER` with the first number from that record and the original installation options. This one-time option cannot be used with `--remove` and never overrides a recorded filesystem ID.
 
 On Arch, use `tools/arch-package` to build a local package in dist. Review the package, then use `sudo pacman -U dist/activity-charts-*.pkg.tar.zst` with a single matching file. Remove with `sudo pacman -R activity-charts`. Avoid mixing package and user installs.
 
@@ -112,7 +114,7 @@ Example request for a coding agent
 Edit `enabled` under `[subscriptions]` in the TOML file, then restart Activity Charts. Order determines placement. Use `[]` to disable all meters or `["codex", "claude"]` for two. A dash means no valid reading is available. If space is tight, meters shrink to percentages, then initials, then disappear. They never take a chart row.
 
 - **Codex** reads recent local token-count events under `$CODEX_HOME/sessions` (default `~/.codex/sessions`). It uses the latest weekly percentage it finds until that window resets. The default refresh interval is 15 seconds. Usage on other devices may be missing until the next local update.
-- **Claude** reads a small local cache populated by the [Claude Code status line](https://code.claude.com/docs/en/statusline). Add the following property to your Claude Code settings, merging with existing settings. If you already have a status line, pipe a copy of its original JSON input through the command and discard its stdout to keep your current display. Run Claude Code on a subscription that supplies weekly rate limits.
+- **Claude** reads a small local cache populated by the [Claude Code status line](https://code.claude.com/docs/en/statusline). Add the following property to your Claude Code settings, merging with existing settings. If you already have a status line, pipe a copy of its original JSON input through the command and discard its stdout to keep your current display. Run Claude Code on a subscription that supplies rate limits.
 
 ```json
 {
@@ -123,7 +125,7 @@ Edit `enabled` under `[subscriptions]` in the TOML file, then restart Activity C
 }
 ```
 
-The helper stores only the weekly percentage and reset timestamp in `$XDG_CACHE_HOME/activity-charts/claude.json` (default cache root `~/.cache`). It also prints a short status line for Claude Code.
+The helper stores only the weekly and five-hour session percentages and their independent reset timestamps in `$XDG_CACHE_HOME/activity-charts/claude.json` (default cache root `~/.cache`). It also prints a short status line for Claude Code.
 
 - **Antigravity** is opt-in. Install and sign in to [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/), then run `agy usage --json` to check your model group name. Set `group` under `[subscriptions.antigravity]` and add `"antigravity"` to the enabled list. The dashboard runs this command in the background every five minutes by default. This can contact Google. The reader expects a weekly bucket with a remaining fraction under `command.data.groups[].buckets[]`. It displays the selected group's usage, not a sum across groups.
 
